@@ -52,6 +52,19 @@ rubricai:
     confidence-threshold: ${CONFIDENCE_THRESHOLD:0.65}
     gap-threshold: ${GAP_THRESHOLD:0.35}
     signal-weights: ${SIGNAL_WEIGHTS:semantic=0.67,keyword=0.33}
+  llm:
+    # Real clients (every profile except "mock"): one OpenAI-compatible API for chat and embeddings.
+    # API key and model names have no default: LlmStartupCheck fails startup without them (not under
+    # the mock or test profile). Never log these values.
+    provider: ${LLM_PROVIDER:openai}
+    base-url: ${LLM_BASE_URL:https://api.openai.com/v1}
+    api-key: ${LLM_API_KEY:}
+    model: ${LLM_MODEL:}
+    embedding-model: ${EMBEDDING_MODEL:}
+    # Must equal vector(N) in the Flyway migration (V1: 1536). Changing it needs a new migration.
+    embedding-dimension: ${EMBEDDING_DIMENSION:1536}
+    connect-timeout: 5s
+    read-timeout: 60s
   cors:
     # The only browser origin allowed to call the API. A wildcard is rejected at startup.
     allowed-origin: ${FRONTEND_ORIGIN:http://localhost:5173}

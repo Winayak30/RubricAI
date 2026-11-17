@@ -2,7 +2,7 @@
 
 Teachers define exams with per-question rubrics. Students submit descriptive answers, and the system evaluates them against the rubric. See [`spec.md`](spec.md) for the full v2 specification and [`PLAN.md`](PLAN.md) for the implementation plan.
 
-## What exists today (ST-0 scaffold, ST-1 authentication)
+## What exists today (ST-0 scaffold, ST-1 authentication, ST-2 LLM clients)
 
 - Spring Boot 3.5 backend skeleton in [`backend/`](backend) (Java 21, Maven wrapper included), organised by feature package. Feature packages are empty placeholders until their sub-task.
 - Flyway migration V1: `vector` extension and the `users`, `exams`, `questions`, `rubric_criteria` tables. Hibernate runs with `ddl-auto=validate`.
@@ -13,8 +13,9 @@ Teachers define exams with per-question rubrics. Students submit descriptive ans
 - Login is rate limited to 5 attempts per minute per client IP and email (Redis). The 6th attempt returns 429 with a `Retry-After` header. Limits are set under `rubricai.rate-limit.login` in `application.yml`.
 - 401, 403 and 429 use the same `ApiError` body as every other error. CORS allows only `FRONTEND_ORIGIN`.
 - The app refuses to start if `JWT_SECRET` is missing or shorter than 32 characters.
+- LLM access behind two interfaces, `LlmClient` and `EmbeddingClient`. With the `mock` profile, deterministic keyless mocks are used (word-hash embeddings, rubric-overlap scoring with verbatim evidence, and trigger markers such as `[[mock:fail-transient]]` for failure demos). Without it, one OpenAI-compatible HTTP client is used (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`, `EMBEDDING_MODEL`, `EMBEDDING_DIMENSION`), with timeouts and a transient/permanent error mapping. The app refuses to start without an API key unless the `mock` profile is active. No endpoint calls these clients yet.
 - `docker-compose.yml` with PostgreSQL 16 + pgvector and Redis 7, both with healthchecks.
-- Tests: Testcontainers integration tests (PostgreSQL + pgvector, Redis) for the schema, register and login, the 401/403 matrix, token tampering and expiry, and rate limiting, plus unit tests for JWT handling and configuration validation.
+- Tests: Testcontainers integration tests (PostgreSQL + pgvector, Redis) for the schema, register and login, the 401/403 matrix, token tampering and expiry, and rate limiting, plus unit tests for JWT handling, configuration validation, the mock clients, and the real LLM client (against a mocked HTTP server, so no network or key is needed).
 
 There are no exam, submission or evaluation endpoints yet.
 
@@ -28,6 +29,7 @@ From the repository root:
 
 ```powershell
 # 1. Create your local config. .env is git-ignored. Edit DB_PASSWORD and JWT_SECRET (32+ characters).
+#    The LLM_* values are only needed without the mock profile.
 Copy-Item .env.example .env
 
 # 2. Start PostgreSQL and Redis and wait until both are healthy.
@@ -88,4 +90,4 @@ All settings come from environment variables. See [`.env.example`](.env.example)
 
 ## Future Scope
 
-Everything in [`PLAN.md`](PLAN.md) beyond ST-1 is not built yet: the LLM abstraction and mock clients, exam and rubric management, submissions, the Redis Streams evaluation worker, hybrid scoring, the review queue, analytics, observability, the React frontend, and the backend service in Docker Compose.
+Everything in [`PLAN.md`](PLAN.md) beyond ST-2 is not built yet: exam and rubric management, submissions, the Redis Streams evaluation worker, hybrid scoring (the clients above are not called by anything yet), the review queue, analytics, observability, the React frontend, and the backend service in Docker Compose.

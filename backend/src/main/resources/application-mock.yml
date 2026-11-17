@@ -1,2 +1,7 @@
-# Profile "mock": selects the deterministic MockLlmClient / MockEmbeddingClient so the app
-# runs without an LLM API key. The mock clients arrive in ST-2, so nothing is overridden yet.
+# Profile "mock": MockLlmClient and MockEmbeddingClient (@Profile("mock")) replace the real clients, so the
+# app runs without an LLM API key. Nothing needs overriding here: the real clients and the key check are
+# annotated @Profile("!mock"), and the mock embedding uses rubricai.llm.embedding-dimension.
+#
+# Trigger markers for demos (put one in a student answer):
+#   [[mock:fail-transient]]  [[mock:fail-permanent]]  [[mock:low-confidence]]
+#   [[mock:invalid-json]]    [[mock:bad-evidence]]

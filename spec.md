@@ -68,8 +68,9 @@ Ops: /actuator/health, /actuator/prometheus
 
 ## Config (env vars)
 DB_URL, DB_USER, DB_PASSWORD, REDIS_HOST, JWT_SECRET, JWT_TTL_MINUTES,
-LLM_PROVIDER, LLM_API_KEY, LLM_MODEL, EMBEDDING_MODEL, CONFIDENCE_THRESHOLD,
-SIGNAL_WEIGHTS, GAP_THRESHOLD. Spring profile `mock` uses deterministic Mock clients (demo without API key).
+LLM_PROVIDER, LLM_BASE_URL, LLM_API_KEY, LLM_MODEL, EMBEDDING_MODEL, EMBEDDING_DIMENSION,
+CONFIDENCE_THRESHOLD, SIGNAL_WEIGHTS, GAP_THRESHOLD.
+Spring profile `mock` uses deterministic Mock clients (demo without API key).
 
 ## Code rules
 Package by feature (auth, exam, submission, evaluation, llm, common). Controller → service → repository.

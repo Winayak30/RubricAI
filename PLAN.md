@@ -87,9 +87,11 @@ com.rubricai
     analytics/     AnalyticsController/Service (+ native/JPQL aggregate queries)
     dto/
   llm/
-    LlmClient (interface), EmbeddingClient (interface), LlmRequest/LlmResult records
+    LlmClient, EmbeddingClient (interfaces), LlmRequest, LlmResult, EvaluationContext (records),
+    TransientLlmException, PermanentLlmException
     mock/          MockLlmClient, MockEmbeddingClient   (@Profile mock, deterministic)
-    openai/        real implementations (@Profile !mock, selected by LLM_PROVIDER)
+    openai/        OpenAiLlmClient, OpenAiEmbeddingClient, OpenAiHttp, LlmStartupCheck
+                   (@Profile !mock; one OpenAI-compatible client, host chosen by LLM_BASE_URL)
 ```
 
 Dependency rules:
@@ -332,15 +334,18 @@ confidence = max(0, confidence - 0.1 * unverified_criteria_count)    (evidence r
 | `DB_URL`, `DB_USER`, `DB_PASSWORD` | datasource |
 | `REDIS_HOST` | Redis streams, rate limiter |
 | `JWT_SECRET`, `JWT_TTL_MINUTES` | `JwtService` |
-| `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`, `EMBEDDING_MODEL` | real clients |
+| `LLM_PROVIDER` | must be `openai` (any OpenAI-compatible API). Anything else fails startup |
+| `LLM_BASE_URL` | real clients, default `https://api.openai.com/v1` |
+| `LLM_API_KEY`, `LLM_MODEL`, `EMBEDDING_MODEL` | real clients. No defaults. Startup fails if blank, except under the `mock` and `test` profiles |
+| `EMBEDDING_DIMENSION` | real embedding client (`dimensions` parameter) and mock embedding. Default 1536 = `vector(1536)` in V1. A test checks the two stay equal |
 | `CONFIDENCE_THRESHOLD` | status decision (default 0.65) |
 | `GAP_THRESHOLD` | status decision (default 0.35, must be in [0,1]) |
 | `SIGNAL_WEIGHTS` | `ScoringProperties`, format `semantic=0.67,keyword=0.33` (non-negative, sum to 1) |
 
 Spring profile `mock` selects `MockLlmClient` and `MockEmbeddingClient`. Both are deterministic and need no API key:
-- The mock embedding is derived from a hash of the normalised text and has the same dimension as the column.
-- The mock LLM derives per-criterion scores from keyword/length heuristics and returns evidence quotes that really are substrings of the answer.
-- Dedicated trigger inputs let the demo exercise the low-confidence, injection and failure paths.
+- The mock embedding uses feature hashing over lower-cased word tokens into `EMBEDDING_DIMENSION` slots, L2-normalised. It measures word overlap, not meaning.
+- The mock LLM scores each criterion from the overlap of significant words between the criterion description and the answer, scaled to the criterion max and rounded to 0.5. Evidence is a verbatim sentence of the answer, or null at score 0. Default confidence 0.85.
+- Trigger markers in the answer text (mock profile only): `[[mock:fail-transient]]`, `[[mock:fail-permanent]]`, `[[mock:low-confidence]]` (confidence 0.3), `[[mock:invalid-json]]`, `[[mock:bad-evidence]]`. There is no injection marker: injection handling is the `InjectionDetector`'s job (ST-6) and works on real text.
 
 ---
 
@@ -473,7 +478,7 @@ Each sub-task is independent and reviewable, and ships its own tests plus an `AR
   4. `RedisRateLimiter` and its wiring for login.
   5. Tests: 401/403 matrix baseline, duplicate email, wrong password, rate limit (Testcontainers Redis).
 - **Relevant context:** sections 4, 7, 9.3.
-- **Status:** `[~] awaiting approval`
+- **Status:** `[x] done`
 - **Implementation notes (for later sub-tasks):**
   - Endpoints: `POST /api/auth/register` (201, 409 on duplicate, 400 on validation) and `POST /api/auth/login` (200 with `accessToken`, `tokenType`, `expiresAt`, `role`; 401; 429 with `Retry-After`).
   - The JWT carries `sub` (user id), `role`, `iat` and `exp` (HS256, jjwt 0.13). The role is read from the token, so it is only as fresh as the token (default TTL 60 minutes). Use `AuthenticatedUser` (principal: `id`, `role`) in controllers.
@@ -490,14 +495,28 @@ Each sub-task is independent and reviewable, and ships its own tests plus an `AR
 
 ### ST-2 — LLM abstraction and mocks
 - **Intent:** isolate model access behind interfaces so the pipeline and tests never need a key.
-- **Expected outcomes:** `LlmClient` and `EmbeddingClient` interfaces, deterministic Mock implementations active under the `mock` profile, and real provider implementations selected by `LLM_PROVIDER`.
+- **Expected outcomes:** `LlmClient` and `EmbeddingClient` interfaces, deterministic Mock implementations active under the `mock` profile, and one OpenAI-compatible real implementation active outside it.
 - **Todo:**
-  1. Define interfaces and the request/result records. The result carries the criterion scores, the self-reported confidence and the raw output.
+  1. Define interfaces and the request/result records. `LlmResult` carries only the raw output string (revised, see notes).
   2. Mock clients: deterministic embeddings of the fixed dimension, deterministic criterion scores with valid evidence quotes, and trigger inputs for failure and low-confidence paths.
-  3. Real clients for the chosen provider (see Open questions), with timeouts and error mapping to transient/permanent.
-  4. Unit tests for the mocks (determinism, dimension, evidence is a substring).
+  3. Real client (OpenAI-compatible HTTP API), with timeouts and error mapping to transient/permanent.
+  4. Unit tests for the mocks (determinism, dimension, evidence is a substring) and for the real client with `MockRestServiceServer`.
 - **Relevant context:** sections 2, 6.1, 6.6.
-- **Status:** `[ ] pending`
+- **Status:** `[~] awaiting approval`
+- **Deviations from the original plan (decided with the user):**
+  - `LlmResult` is `LlmResult(String rawOutput)`, not "criterion scores + confidence + raw output". The client does not parse or validate. Parsing, schema validation and the repair retry belong to `LlmResponseValidator` (ST-6).
+  - `LlmRequest(systemPrompt, userPrompt, EvaluationContext)`. `EvaluationContext` holds the question text, the criteria (`id`, `description`, `maxMarks`) and the answer text. The real client sends only the two prompts; only the mock reads the context.
+  - "Real implementations selected by `LLM_PROVIDER`" became one OpenAI-compatible client active under `@Profile("!mock")`. `LLM_PROVIDER` is validated (must be `openai`) but does not select between implementations. Other hosts are reached through `LLM_BASE_URL`. This resolves open question 2.
+  - New env vars `LLM_BASE_URL` and `EMBEDDING_DIMENSION` (also added to `spec.md`, `.env.example` and 6.6). The `dimensions` parameter is sent to the provider, so models that support it return exactly the column size. This resolves open question 3 for the dimension default.
+- **Implementation notes (for later sub-tasks):**
+  - Package `com.rubricai.llm`: `LlmClient.evaluate(LlmRequest) -> LlmResult`, `EmbeddingClient.embed(String) -> float[]` and `dimension()`. `TransientLlmException` (retry with backoff) and `PermanentLlmException` (straight to the DLQ) are unchecked. Their messages are fixed phrases plus a status code. They never contain the key, the provider's response body, a prompt or the answer.
+  - `LlmRequest`, `LlmResult` and `EvaluationContext` override `toString()` so a stray log line cannot print the answer. `LlmProperties.toString()` redacts the key.
+  - Error mapping (real client): timeouts, I/O errors, 408, 429, 5xx, an unreadable or empty body, a missing message content or a malformed embedding are transient. 400, 401, 403, 404 and other 4xx, and 3xx (redirects are not followed, so the `Authorization` header cannot reach another host), are permanent. A wrong embedding length is permanent.
+  - Chat call: `POST {base}/chat/completions`, `temperature 0`, `response_format {"type":"json_object"}`. **ST-6 prompt builder:** the provider rejects `json_object` unless the word "JSON" appears in the messages, so the system prompt must say it.
+  - Timeouts: `rubricai.llm.connect-timeout` (5s) and `read-timeout` (60s) in `application.yml`. There is no retry inside the client; retries belong to the stream worker (ST-5).
+  - `LlmStartupCheck` (`@Profile("!mock & !test")`) fails startup for a wrong `LLM_PROVIDER` or a blank `LLM_API_KEY`, `LLM_MODEL` or `EMBEDDING_MODEL`. The real client beans also exist under the `test` profile (they are only `!mock`), so later integration tests that need an `LlmClient` should replace it with a stub bean or run under `mock`.
+  - Mock scoring ignores stop words and words under 3 letters. Markers are checked in this order: fail-transient, fail-permanent, invalid-json, then low-confidence and bad-evidence (which combine). `bad-evidence` also puts a fabricated quote on score-0 criteria, so the validator sees "evidence not in answer" even there.
+  - `mock` profile verified by booting the app without a key (see ARCHITECTURE.md section 6).
 
 ### ST-3 — Exam, question and rubric management
 - **Intent:** the teacher-owned content model.
@@ -599,8 +618,8 @@ Each sub-task is independent and reviewable, and ships its own tests plus an `AR
 | # | Item | Assumption used in this plan |
 |---|---|---|
 | 1 | Registration role | Anyone may self-register as TEACHER or STUDENT (no admin role exists in the spec). |
-| 2 | LLM provider | `LLM_PROVIDER=openai`-style HTTP API for chat and embeddings. A base-URL setting may be needed beyond the listed env vars. The spec does not name a provider. |
-| 3 | Embedding dimension | Fixed in the migration (e.g. 1536). `EMBEDDING_MODEL` and the mock must match it. Changing models later needs a migration and re-embedding. |
+| 2 | LLM provider | **Resolved in ST-2:** one OpenAI-compatible HTTP API for chat and embeddings, host set by `LLM_BASE_URL`. `LLM_PROVIDER` must be `openai`. The spec does not name a provider. |
+| 3 | Embedding dimension | Fixed in the migration (1536). `EMBEDDING_DIMENSION` (default 1536) and the mock must match it, and a test compares the default with the V1 column. `EMBEDDING_MODEL` must support that size. Changing models later needs a migration and re-embedding. |
 | 4 | Evidence verification | Evidence is checked as a whitespace-normalised verbatim substring of the answer (a rule beyond the spec's "evidence quote"). A persistent mismatch never fails the job: the score is kept, evidence is set to null and confidence drops by 0.1 per unverified criterion (floor 0). Empty evidence is valid only for a score of 0. |
 | 5 | Override scope | A teacher can override or confirm both AUTO_APPROVED and NEEDS_REVIEW evaluations. The queue lists only NEEDS_REVIEW. |
 | 6 | Student visibility | Students cannot see scores while an evaluation is NEEDS_REVIEW. |

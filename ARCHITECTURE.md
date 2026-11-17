@@ -2,15 +2,15 @@
 
 This document records the flow, the design decisions and the reasons for them. It is updated after every feature. See [`PLAN.md`](PLAN.md) for the full plan and [`spec.md`](spec.md) for the specification.
 
-Status: ST-0 (scaffold and infrastructure) and ST-1 (authentication and security). Sections marked *planned* describe agreed design that is not built yet.
+Status: ST-0 (scaffold and infrastructure), ST-1 (authentication and security) and ST-2 (LLM abstraction and mocks). Sections marked *planned* describe agreed design that is not built yet.
 
 ## 1. System overview
 
 A modular monolith. One Spring Boot application will serve the REST API and run the evaluation worker. PostgreSQL 16 (with pgvector) is the system of record. Redis 7 will carry the job stream and is already used for rate limiting.
 
-**Built now:** the application skeleton, the Flyway-managed schema for users, exams, questions and rubric criteria, the shared error/trace/pagination plumbing, validated configuration, the local infrastructure (Docker Compose), and authentication (register, login, JWT, role-based access, login rate limiting).
+**Built now:** the application skeleton, the Flyway-managed schema for users, exams, questions and rubric criteria, the shared error/trace/pagination plumbing, validated configuration, the local infrastructure (Docker Compose), authentication (register, login, JWT, role-based access, login rate limiting), and the LLM and embedding clients behind interfaces (deterministic mocks and one OpenAI-compatible HTTP client). Nothing calls them yet.
 
-**Planned:** LLM abstraction (ST-2), exam management (ST-3), submissions (ST-4), stream worker (ST-5), evaluation pipeline (ST-6), review and override (ST-7), analytics (ST-8), observability (ST-9), frontend (ST-10).
+**Planned:** exam management (ST-3), submissions (ST-4), stream worker (ST-5), evaluation pipeline (ST-6), review and override (ST-7), analytics (ST-8), observability (ST-9), frontend (ST-10).
 
 ## 2. Package layout
 
@@ -18,7 +18,7 @@ Package by feature under `com.rubricai`. Dependencies run controller -> service 
 
 | Package | Purpose | State |
 |---|---|---|
-| `common.config` | Validated properties (`JwtProperties`, `CorsProperties`, `RateLimitProperties`, `ScoringProperties`, `SignalWeights`), `Clock` bean | built |
+| `common.config` | Validated properties (`JwtProperties`, `CorsProperties`, `RateLimitProperties`, `ScoringProperties`, `SignalWeights`, `LlmProperties`), `Clock` bean | built |
 | `common.error` | `ApiError`, `ApiErrorFactory`, `GlobalExceptionHandler`, `ApiException`, `NotFoundException`, `ConflictException` | built |
 | `common.web` | `TraceIdFilter`, `PageResponse` | built |
 | `common.ratelimit` | `RedisRateLimiter`, `RateLimitResult`, `RateLimitExceededException` | built |
@@ -28,7 +28,9 @@ Package by feature under `com.rubricai`. Dependencies run controller -> service 
 | `exam.*` | Exams, questions, rubric | placeholder |
 | `submission.*` | Submissions, job publishing | placeholder |
 | `evaluation.*` | Worker, pipeline, scoring, review, analytics | placeholder |
-| `llm.*` | `LlmClient` / `EmbeddingClient` and implementations | placeholder |
+| `llm` | `LlmClient`, `EmbeddingClient`, `LlmRequest`, `LlmResult`, `EvaluationContext`, `TransientLlmException`, `PermanentLlmException` | built |
+| `llm.mock` | `MockLlmClient`, `MockEmbeddingClient`, `MockText` (`@Profile("mock")`) | built |
+| `llm.openai` | `OpenAiLlmClient`, `OpenAiEmbeddingClient`, `OpenAiHttp`, `OpenAiClientConfig`, `LlmStartupCheck` (`@Profile("!mock")`) | built |
 
 Placeholder packages contain only a `package-info.java` so the agreed structure exists from the start.
 
@@ -115,6 +117,11 @@ Everything comes from environment variables (see `.env.example`). Properties cla
 | `CONFIDENCE_THRESHOLD` | 0 to 1 (default 0.65). |
 | `GAP_THRESHOLD` | 0 to 1 (default 0.35). |
 | `SIGNAL_WEIGHTS` | `semantic=<w>,keyword=<w>`, both non-negative, summing to 1 (default `semantic=0.67,keyword=0.33`). Unknown, missing or duplicate keys fail startup. |
+| `LLM_PROVIDER` | Must be `openai` (default). It means "an OpenAI-compatible API", not a vendor. Anything else fails startup. |
+| `LLM_BASE_URL` | Default `https://api.openai.com/v1`. Must not be blank. Trailing slashes are removed. |
+| `LLM_API_KEY`, `LLM_MODEL`, `EMBEDDING_MODEL` | No defaults. Blank fails startup outside the `mock` and `test` profiles. |
+| `EMBEDDING_DIMENSION` | At least 1 (default 1536). Must equal `vector(N)` in the migration; a test compares the default with V1. |
+| `rubricai.llm.connect-timeout`, `read-timeout` | 5s and 60s, set in `application.yml`. |
 
 `SIGNAL_WEIGHTS` is parsed once at startup (`SignalWeights.parse`) so a typo fails at boot and not on the first student submission. The scoring logic that uses these values is ST-6.
 
@@ -122,7 +129,7 @@ For local runs the backend also reads a git-ignored `.env` file, so the same fil
 
 Profiles:
 - **default**: real infrastructure from environment variables.
-- **mock**: will select deterministic mock LLM and embedding clients (ST-2). It is empty for now.
+- **mock**: selects the deterministic `MockLlmClient` and `MockEmbeddingClient`. No API key is needed and the real clients and `LlmStartupCheck` are not created.
 - **test**: used by the test suite. A fixed test-only JWT secret is set; the database and Redis come from Testcontainers. It also enables `SecurityTestController` (two role-restricted endpoints used only by tests) and shortens the login rate-limit window to 6 seconds so the window reset can be tested.
 
 ## 7. Local infrastructure
@@ -140,7 +147,52 @@ Profiles:
 - `JwtServiceTest` needs no container. It checks the round trip, that the reported expiry equals the token expiry, acceptance until expiry and rejection after it, garbage input, a token from a different secret, and the startup secret check (missing, blank, short, exactly 32 characters). `SecurityMatrixTest` covers `alg: none`, a missing expiry and a missing or unknown role.
 - `RedisRateLimiterTest` checks the limiter against a real Redis: the limit, key isolation, window reset, that blocked attempts do not extend the window, that a key without an expiry is repaired, and that concurrent callers never exceed the limit.
 
-## 9. Planned design (not built)
+## 9. LLM abstraction (ST-2)
+
+The rest of the system talks to two interfaces and never to a vendor:
+
+```
+EvaluationService (ST-6) -> LlmClient.evaluate(LlmRequest)  -> LlmResult(rawOutput)
+                         -> EmbeddingClient.embed(text)     -> float[dimension()]
+                                   |                                  |
+              @Profile("mock")   MockLlmClient / MockEmbeddingClient   (deterministic, no network)
+              @Profile("!mock")  OpenAiLlmClient / OpenAiEmbeddingClient -> OpenAiHttp -> RestClient
+```
+
+### 9.1 Contract
+- **The client returns the model's text and nothing else.** `LlmResult` holds a raw string. Parsing, schema validation, score-range and evidence checks and the repair retry belong to `LlmResponseValidator` (ST-6). Keeping them out of the client means the mock and the real client can be validated by the same code, and a bad real answer is a validator concern and not an HTTP concern.
+- **`LlmRequest(systemPrompt, userPrompt, EvaluationContext)`.** The real client sends only the two prompts. `EvaluationContext` (question text, criteria with id, description and max marks, answer text) exists only so the mock can produce a rubric-shaped answer without parsing prompt text. The real client ignores it, so it is never sent to a provider.
+- **Two exception types carry the retry decision.** `TransientLlmException` means a retry may work (the worker retries with backoff, ST-5). `PermanentLlmException` means it cannot (the worker goes straight to the DLQ). Callers never inspect HTTP codes.
+- **Nothing sensitive in messages or `toString()`.** Exception messages are fixed phrases plus a status code. `LlmRequest`, `LlmResult` and `EvaluationContext` print a redacted form, and `LlmProperties.toString()` hides the API key. A student answer and a key therefore cannot reach a log by accident.
+
+### 9.2 Real client (OpenAI-compatible)
+- `POST {LLM_BASE_URL}/chat/completions` with `temperature 0` and `response_format = json_object`, and `POST {base}/embeddings` with the `dimensions` parameter. The message content (or the vector) is returned as received.
+- One Spring `RestClient` is shared. It is built on the JDK `HttpClient` with HTTP/1.1, the configured connect and read timeouts and **redirects disabled**. A redirect would re-send the `Authorization` header to whatever host the response names, so a 3xx is treated as a wrong base URL instead.
+- Error mapping, all in `OpenAiHttp`:
+
+| Situation | Result |
+|---|---|
+| Timeout, connection failure, I/O error | transient |
+| HTTP 408, 429, any 5xx | transient |
+| 2xx with an unreadable or empty body, no message content, no or malformed embedding | transient (the model may answer properly next time) |
+| HTTP 400, 401, 403, 404, other 4xx, 3xx | permanent |
+| Embedding length different from `dimension()` | permanent (a model/dimension mismatch cannot be fixed by retrying, and a wrong size would fail on insert into `vector(N)` or corrupt cosine similarity) |
+
+- **The provider's response body is never put into an exception.** Providers echo parts of the key or the prompt in error text, so only the status code is reported, and the original HTTP exception is not kept as a cause.
+- **No retry inside the client.** Retrying belongs to the stream worker, which already has backoff, attempt counting and the DLQ. A second retry layer would multiply attempts and hide failures.
+- **Startup check.** `LlmStartupCheck` fails with a message that names the variable (never its value) when `LLM_PROVIDER` is not `openai` or `LLM_API_KEY`, `LLM_MODEL` or `EMBEDDING_MODEL` is blank. It is off under `mock` and `test`. The real client beans are only excluded by the `mock` profile, so under `test` they exist with a blank key. Tests that need an `LlmClient` must use `mock` or supply a stub bean.
+
+### 9.3 Mocks (`mock` profile)
+- **`MockEmbeddingClient`:** feature hashing. Each lower-cased word is hashed (FNV-1a, which is fixed by definition, so results do not depend on the JVM) to one of `EMBEDDING_DIMENSION` slots with a +1 or -1 sign, then the vector is L2-normalised. Texts that share words have a high cosine, unrelated texts about 0, and identical texts exactly 1. It measures word overlap, not meaning. Text without any word maps to one fixed unit vector, so there is never a zero vector.
+- **`MockLlmClient`:** per criterion, the share of significant words of the description (3+ letters, no stop words) found in the answer, times the criterion max, rounded to the nearest 0.5. If rounding overshoots a max that is not a multiple of 0.5, the score steps down so it stays on the 0.5 grid. Evidence is the answer's sentence with the most matched words, copied verbatim and cut at 300 characters (a prefix of a verbatim sentence is still verbatim), or `null` at score 0. Default confidence is 0.85.
+- **Trigger markers**, matched exactly and case-sensitively in the answer text, to demonstrate failure paths without a key: `[[mock:fail-transient]]` throws `TransientLlmException`; `[[mock:fail-permanent]]` throws `PermanentLlmException`; `[[mock:invalid-json]]` returns non-JSON; `[[mock:low-confidence]]` sets confidence 0.3; `[[mock:bad-evidence]]` gives every criterion a quote that is not in the answer. Checked in that order, the last two combine. The markers exist only in the mock, so they cannot affect production behaviour.
+
+### 9.4 Tests
+- `MockEmbeddingClientTest` and `MockLlmClientTest` need no Spring and no network: determinism across instances, dimension, unit length (including empty and non-ASCII text), identical texts score 1, similar text scores clearly higher than unrelated text, JSON shape, score scaling and 0.5 grid for odd maxima, evidence is always a substring of the answer (CRLF, odd spacing, Unicode, very long sentences), each trigger marker, marker precedence, and that failure messages and `toString()` do not echo the answer.
+- `OpenAiClientsTest` uses `MockRestServiceServer` for the request shape (URL, key header, model, temperature, JSON format, `dimensions`, no `EvaluationContext` in the body), the success paths, every status in the mapping table and the wrong-embedding-length cases. The error bodies in these tests contain the API key and the answer text on purpose, and each test asserts that neither appears in any exception message or cause. Two more tests use a real local socket (no external network) to prove the read timeout and connection refusal work through the real HTTP stack.
+- `LlmWiringTest` uses `ApplicationContextRunner` to check which beans exist per profile (mocks only under `mock`; real clients under default, `test` and others), the startup check, and that the `EMBEDDING_DIMENSION` default in `application.yml` equals the `vector(N)` size parsed from the V1 migration.
+
+## 10. Planned design (not built)
 
 Summarised from `PLAN.md` so decisions are visible in one place. Each is documented in detail here when it is built.
 

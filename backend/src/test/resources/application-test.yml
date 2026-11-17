@@ -1,0 +1,6 @@
+# Profile "test". Datasource and Redis settings are supplied at runtime by AbstractIntegrationTest
+# (Testcontainers). The JWT secret below is a test-only value, not a real secret.
+rubricai:
+  jwt:
+    secret: test-only-secret-test-only-secret-0123456789
+    ttl-minutes: 5

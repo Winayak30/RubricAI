@@ -1,0 +1,49 @@
+spring:
+  application:
+    name: rubricai
+  config:
+    # Local dev convenience: read the git-ignored .env (KEY=VALUE, no quotes) so `mvnw spring-boot:run`
+    # works from backend/ or from the repo root. Real environment variables take precedence over it.
+    import:
+      - "optional:file:./.env[.properties]"
+      - "optional:file:../.env[.properties]"
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/rubricai}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+  jpa:
+    open-in-view: false
+    hibernate:
+      # Schema is owned by Flyway only. Hibernate just verifies that mappings match it.
+      ddl-auto: validate
+  flyway:
+    enabled: true
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+    web:
+      pageable:
+        # Matches the API contract: page size is capped at 100.
+        max-page-size: 100
+        default-page-size: 20
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+logging:
+  pattern:
+    # traceId is put in the MDC by TraceIdFilter.
+    level: "%5p [%X{traceId:-}]"
+
+rubricai:
+  jwt:
+    # No default on purpose: startup fails if JWT_SECRET is missing or shorter than 32 characters.
+    secret: ${JWT_SECRET}
+    ttl-minutes: ${JWT_TTL_MINUTES:60}
+  scoring:
+    confidence-threshold: ${CONFIDENCE_THRESHOLD:0.65}
+    gap-threshold: ${GAP_THRESHOLD:0.35}
+    signal-weights: ${SIGNAL_WEIGHTS:semantic=0.67,keyword=0.33}

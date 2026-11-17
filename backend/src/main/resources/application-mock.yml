@@ -1,0 +1,2 @@
+# Profile "mock": selects the deterministic MockLlmClient / MockEmbeddingClient so the app
+# runs without an LLM API key. The mock clients arrive in ST-2, so nothing is overridden yet.

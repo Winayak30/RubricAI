@@ -1,0 +1,101 @@
+package com.rubricai.common.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.math.BigDecimal;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.autoconfigure.context.ConfigurationPropertiesAutoConfiguration;
+import org.springframework.boot.autoconfigure.validation.ValidationAutoConfiguration;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+
+/** Startup validation of the properties classes. No Spring Boot app or containers needed. */
+class PropertiesValidationTest {
+
+    private final ApplicationContextRunner runner = new ApplicationContextRunner()
+            .withConfiguration(AutoConfigurations.of(
+                    ConfigurationPropertiesAutoConfiguration.class, ValidationAutoConfiguration.class))
+            .withUserConfiguration(Props.class);
+
+    @EnableConfigurationProperties({JwtProperties.class, ScoringProperties.class})
+    static class Props {
+    }
+
+    private static final String[] VALID = {
+            "rubricai.jwt.secret=0123456789012345678901234567890123",
+            "rubricai.jwt.ttl-minutes=60",
+            "rubricai.scoring.confidence-threshold=0.65",
+            "rubricai.scoring.gap-threshold=0.35",
+            "rubricai.scoring.signal-weights=semantic=0.67,keyword=0.33"
+    };
+
+    @Test
+    void validConfigurationStarts() {
+        runner.withPropertyValues(VALID).run(ctx -> {
+            assertThat(ctx).hasNotFailed();
+            ScoringProperties scoring = ctx.getBean(ScoringProperties.class);
+            assertThat(scoring.weights().semantic()).isEqualByComparingTo("0.67");
+            assertThat(scoring.weights().keyword()).isEqualByComparingTo("0.33");
+            assertThat(scoring.gapThreshold()).isEqualTo(0.35);
+        });
+    }
+
+    @Test
+    void shortJwtSecretFailsStartup() {
+        runner.withPropertyValues(VALID).withPropertyValues("rubricai.jwt.secret=too-short")
+                .run(ctx -> assertThat(ctx).hasFailed());
+    }
+
+    @Test
+    void blankJwtSecretFailsStartup() {
+        runner.withPropertyValues(VALID).withPropertyValues("rubricai.jwt.secret=")
+                .run(ctx -> assertThat(ctx).hasFailed());
+    }
+
+    @Test
+    void zeroJwtTtlFailsStartup() {
+        runner.withPropertyValues(VALID).withPropertyValues("rubricai.jwt.ttl-minutes=0")
+                .run(ctx -> assertThat(ctx).hasFailed());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"-0.1", "1.1"})
+    void gapThresholdOutsideZeroToOneFailsStartup(String value) {
+        runner.withPropertyValues(VALID).withPropertyValues("rubricai.scoring.gap-threshold=" + value)
+                .run(ctx -> assertThat(ctx).hasFailed());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"-0.1", "1.1"})
+    void confidenceThresholdOutsideZeroToOneFailsStartup(String value) {
+        runner.withPropertyValues(VALID).withPropertyValues("rubricai.scoring.confidence-threshold=" + value)
+                .run(ctx -> assertThat(ctx).hasFailed());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "semantic=0.5,keyword=0.4",      // does not sum to 1
+            "semantic=1.2,keyword=-0.2",     // negative weight
+            "semantic=0.67",                 // missing key
+            "semantic=0.67,keyword=0.33,x=0", // unknown key
+            "semantic=0.5,semantic=0.5",     // duplicate key
+            "semantic=abc,keyword=0.33",     // not a number
+            "0.67,0.33",                     // not name=value
+    })
+    void badSignalWeightsFailStartup(String weights) {
+        runner.withPropertyValues(VALID).withPropertyValues("rubricai.scoring.signal-weights=" + weights)
+                .run(ctx -> assertThat(ctx).hasFailed());
+    }
+
+    @Test
+    void signalWeightsParserRejectsBlankAndAcceptsSpacesAndCase() {
+        assertThatThrownBy(() -> SignalWeights.parse(" ")).isInstanceOf(IllegalArgumentException.class);
+        SignalWeights w = SignalWeights.parse(" Semantic = 0.5 , KEYWORD=0.5 ");
+        assertThat(w.semantic()).isEqualByComparingTo(new BigDecimal("0.5"));
+        assertThat(w.keyword()).isEqualByComparingTo(new BigDecimal("0.5"));
+    }
+}

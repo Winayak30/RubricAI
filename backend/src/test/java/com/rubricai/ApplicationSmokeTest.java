@@ -2,19 +2,22 @@ package com.rubricai;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.rubricai.auth.security.JwtService;
+import com.rubricai.auth.security.JwtSecretStartupCheck;
+import com.rubricai.auth.user.Role;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 
 /** Proves the app boots against real PostgreSQL + Redis, Flyway V1 applied, and the error format works. */
-@AutoConfigureMockMvc
 class ApplicationSmokeTest extends AbstractIntegrationTest {
 
     @Autowired
@@ -22,6 +25,12 @@ class ApplicationSmokeTest extends AbstractIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private JwtService jwtService;
+
+    @Autowired
+    private ApplicationContext context;
 
     @Test
     void flywayV1AppliedSuccessfully() {
@@ -43,32 +52,47 @@ class ApplicationSmokeTest extends AbstractIntegrationTest {
     @Test
     void questionsTableSupportsKeywordArrayAndVectorColumns() {
         // Round-trips the two non-trivial column types so a broken mapping shows up here, not in ST-3.
-        jdbc.update("insert into users (id, email, password_hash, role) values ('00000000-0000-0000-0000-000000000001', 'smoke@example.com', 'x', 'TEACHER')");
-        jdbc.update("insert into exams (id, teacher_id, title) values ('00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', 'Smoke')");
-        jdbc.update("insert into questions (exam_id, text, model_answer, keywords, max_marks, model_embedding) "
-                + "values ('00000000-0000-0000-0000-000000000002', 'q', 'a', array['one','two'], 10, "
-                + "(select array_fill(0.5::real, array[1536])::vector))");
+        // Random ids and a scoped cleanup, so this cannot disturb rows created by other test classes.
+        UUID userId = UUID.randomUUID();
+        UUID examId = UUID.randomUUID();
+        UUID questionId = UUID.randomUUID();
+        jdbc.update("insert into users (id, email, password_hash, role) values (?, ?, 'x', 'TEACHER')",
+                userId, "smoke-" + userId + "@example.com");
+        jdbc.update("insert into exams (id, teacher_id, title) values (?, ?, 'Smoke')", examId, userId);
+        jdbc.update("insert into questions (id, exam_id, text, model_answer, keywords, max_marks, model_embedding) "
+                + "values (?, ?, 'q', 'a', array['one','two'], 10, "
+                + "(select array_fill(0.5::real, array[1536])::vector))", questionId, examId);
 
-        Integer keywordCount = jdbc.queryForObject("select cardinality(keywords) from questions", Integer.class);
-        Integer dimensions = jdbc.queryForObject("select vector_dims(model_embedding) from questions", Integer.class);
+        Integer keywordCount = jdbc.queryForObject(
+                "select cardinality(keywords) from questions where id = ?", Integer.class, questionId);
+        Integer dimensions = jdbc.queryForObject(
+                "select vector_dims(model_embedding) from questions where id = ?", Integer.class, questionId);
         assertThat(keywordCount).isEqualTo(2);
         assertThat(dimensions).isEqualTo(1536);
 
-        jdbc.update("delete from questions");
-        jdbc.update("delete from exams");
-        jdbc.update("delete from users");
+        jdbc.update("delete from questions where id = ?", questionId);
+        jdbc.update("delete from exams where id = ?", examId);
+        jdbc.update("delete from users where id = ?", userId);
     }
 
     @Test
-    void healthEndpointIsUp() throws Exception {
+    void healthEndpointIsPublicAndUp() throws Exception {
         mockMvc.perform(get("/actuator/health"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"));
     }
 
     @Test
-    void unknownPathReturnsApiErrorShapeWithTraceId() throws Exception {
-        mockMvc.perform(get("/api/does-not-exist").header("X-Trace-Id", "trace-abc-123"))
+    void jwtSecretStartupCheckIsNotActiveUnderTestProfile() {
+        assertThat(context.getBeanNamesForType(JwtSecretStartupCheck.class)).isEmpty();
+    }
+
+    @Test
+    void unknownPathForAuthenticatedUserReturnsApiErrorShapeWithTraceId() throws Exception {
+        String token = jwtService.issue(UUID.randomUUID(), Role.TEACHER).token();
+        mockMvc.perform(get("/api/does-not-exist")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Trace-Id", "trace-abc-123"))
                 .andExpect(status().isNotFound())
                 .andExpect(header().string("X-Trace-Id", "trace-abc-123"))
                 .andExpect(jsonPath("$.status").value(404))
@@ -81,7 +105,10 @@ class ApplicationSmokeTest extends AbstractIntegrationTest {
 
     @Test
     void unsafeTraceIdIsReplacedWithGeneratedOne() throws Exception {
-        mockMvc.perform(get("/api/does-not-exist").header("X-Trace-Id", "bad id with spaces"))
+        String token = jwtService.issue(UUID.randomUUID(), Role.TEACHER).token();
+        mockMvc.perform(get("/api/does-not-exist")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Trace-Id", "bad id with spaces"))
                 .andExpect(header().exists("X-Trace-Id"))
                 .andExpect(jsonPath("$.traceId").value(org.hamcrest.Matchers.not("bad id with spaces")));
     }

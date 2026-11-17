@@ -452,7 +452,7 @@ Each sub-task is independent and reviewable, and ships its own tests plus an `AR
   6. Testcontainers base class. A smoke test that the context starts and the migrations apply.
   7. `ARCHITECTURE.md` skeleton and README (built items only).
 - **Relevant context:** sections 2, 3, 7.
-- **Status:** `[~] awaiting approval`
+- **Status:** `[x] done`
 - **Implementation notes (for later sub-tasks):**
   - Spring Boot 3.5.16 and Testcontainers 1.21.4 (managed by the Boot BOM). Both were verified against Docker 29.
   - `.gitignore` was added through the shell because the editing tool blocks writes to it.
@@ -465,7 +465,7 @@ Each sub-task is independent and reviewable, and ships its own tests plus an `AR
 
 ### ST-1 — Authentication and security
 - **Intent:** identity, roles and ownership primitives for all later features.
-- **Expected outcomes:** register and login work, JWT is validated, method security is on, and a reusable ownership-check helper and Redis rate limiter exist.
+- **Expected outcomes:** register and login work, JWT is validated, method security is on, and a Redis rate limiter exists (the ownership-check helper moved to ST-3).
 - **Todo:**
   1. `User`, `Role`, `UserRepository`. `AuthService` with BCrypt.
   2. `JwtService` (env secret, TTL), `JwtAuthFilter`, `SecurityConfig`, 401/403 handlers that emit `ApiError`.
@@ -473,7 +473,20 @@ Each sub-task is independent and reviewable, and ships its own tests plus an `AR
   4. `RedisRateLimiter` and its wiring for login.
   5. Tests: 401/403 matrix baseline, duplicate email, wrong password, rate limit (Testcontainers Redis).
 - **Relevant context:** sections 4, 7, 9.3.
-- **Status:** `[ ] pending`
+- **Status:** `[~] awaiting approval`
+- **Implementation notes (for later sub-tasks):**
+  - Endpoints: `POST /api/auth/register` (201, 409 on duplicate, 400 on validation) and `POST /api/auth/login` (200 with `accessToken`, `tokenType`, `expiresAt`, `role`; 401; 429 with `Retry-After`).
+  - The JWT carries `sub` (user id), `role`, `iat` and `exp` (HS256, jjwt 0.13). The role is read from the token, so it is only as fresh as the token (default TTL 60 minutes). Use `AuthenticatedUser` (principal: `id`, `role`) in controllers.
+  - Method security is on. Use `@PreAuthorize("hasRole('TEACHER')")` or `hasRole('STUDENT')`. Authorities are `ROLE_TEACHER` / `ROLE_STUDENT`. `@PreAuthorize` failures are caught by `GlobalExceptionHandler` (403 in `ApiError` format); filter-chain failures by `ApiSecurityErrorHandler`.
+  - Public paths: `/api/auth/**` and `/actuator/health`. Everything else needs a token. CORS allows only `FRONTEND_ORIGIN`; a wildcard fails startup.
+  - `JwtAuthFilter` is deliberately not a Spring bean (it would also register as a servlet filter and run twice). `SecurityConfig` creates it.
+  - Emails are lower-cased with `Locale.ROOT`. Surrounding whitespace is rejected (400), not trimmed. Passwords are 8 to 72 UTF-8 bytes because BCrypt ignores bytes after 72.
+  - Login always runs one BCrypt compare (against a dummy hash for an unknown email), so response time does not reveal whether an email exists. The 401 message is identical in both cases.
+  - `RedisRateLimiter` is generic: `tryAcquire(key, maxAttempts, window)` returns `RateLimitResult`. It uses an atomic Lua script (INCR plus PEXPIRE) and fails closed when Redis is down. The login key is `rl:login:<remoteAddr>:<sha256(email)>`. `X-Forwarded-For` is ignored on purpose; revisit when a trusted proxy is in front. ST-4 can reuse the limiter for submissions.
+  - `JwtSecretStartupCheck` gives a clear startup failure for a missing or short secret. It is inactive under the `test` profile. `JwtService` depends on it so the clear message appears before jjwt's generic `WeakKeyException`.
+  - The `test` profile adds `SecurityTestController` (`/api/test/teacher`, `/api/test/student`) and a 6-second login window so the window reset is testable. `application.yml` excludes `UserDetailsServiceAutoConfiguration` to avoid the generated default password.
+  - **Not built:** the "reusable ownership-check helper" from the expected outcomes. It was not in the ST-1 brief and has no caller until exams exist, so it moves to ST-3 where it is first used.
+  - 82 tests pass in total (`mvnw verify`).
 
 ### ST-2 — LLM abstraction and mocks
 - **Intent:** isolate model access behind interfaces so the pipeline and tests never need a key.
@@ -494,7 +507,8 @@ Each sub-task is independent and reviewable, and ships its own tests plus an `AR
   2. Compute `model_embedding` on question create/update (null-safe fallback is handled in the worker).
   3. Rubric completeness check (`sum == max_marks`) exposed as a reusable service method and a `rubricComplete` flag in the response.
   4. Student-facing DTOs without answer-key fields.
-  5. Tests: ownership 404, 403 matrix, validation, lock rule, embedding refresh on `model_answer` change.
+  5. Reusable ownership-check helper (moved here from ST-1; returns 404 for another teacher's resource).
+  6. Tests: ownership 404, 403 matrix, validation, lock rule, embedding refresh on `model_answer` change.
 - **Relevant context:** sections 3, 4, 9.1, 9.3.
 - **Status:** `[ ] pending`
 

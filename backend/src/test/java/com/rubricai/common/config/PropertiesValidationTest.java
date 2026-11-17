@@ -21,7 +21,7 @@ class PropertiesValidationTest {
                     ConfigurationPropertiesAutoConfiguration.class, ValidationAutoConfiguration.class))
             .withUserConfiguration(Props.class);
 
-    @EnableConfigurationProperties({JwtProperties.class, ScoringProperties.class})
+    @EnableConfigurationProperties({JwtProperties.class, ScoringProperties.class, CorsProperties.class, RateLimitProperties.class})
     static class Props {
     }
 
@@ -30,7 +30,10 @@ class PropertiesValidationTest {
             "rubricai.jwt.ttl-minutes=60",
             "rubricai.scoring.confidence-threshold=0.65",
             "rubricai.scoring.gap-threshold=0.35",
-            "rubricai.scoring.signal-weights=semantic=0.67,keyword=0.33"
+            "rubricai.scoring.signal-weights=semantic=0.67,keyword=0.33",
+            "rubricai.cors.allowed-origin=http://localhost:5173",
+            "rubricai.rate-limit.login.max-attempts=5",
+            "rubricai.rate-limit.login.window-seconds=60"
     };
 
     @Test
@@ -44,9 +47,28 @@ class PropertiesValidationTest {
         });
     }
 
+    // The 32-character minimum for JWT_SECRET is enforced by JwtSecretStartupCheck (see JwtServiceTest),
+    // not here, because that check must be skipped under the test profile.
+
     @Test
-    void shortJwtSecretFailsStartup() {
-        runner.withPropertyValues(VALID).withPropertyValues("rubricai.jwt.secret=too-short")
+    void wildcardCorsOriginFailsStartup() {
+        runner.withPropertyValues(VALID).withPropertyValues("rubricai.cors.allowed-origin=*")
+                .run(ctx -> assertThat(ctx).hasFailed());
+    }
+
+    @Test
+    void corsOriginTrailingSlashIsRemoved() {
+        runner.withPropertyValues(VALID).withPropertyValues("rubricai.cors.allowed-origin=http://localhost:5173/")
+                .run(ctx -> assertThat(ctx.getBean(CorsProperties.class).allowedOrigin())
+                        .isEqualTo("http://localhost:5173"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "-1"})
+    void nonPositiveRateLimitValuesFailStartup(String value) {
+        runner.withPropertyValues(VALID).withPropertyValues("rubricai.rate-limit.login.max-attempts=" + value)
+                .run(ctx -> assertThat(ctx).hasFailed());
+        runner.withPropertyValues(VALID).withPropertyValues("rubricai.rate-limit.login.window-seconds=" + value)
                 .run(ctx -> assertThat(ctx).hasFailed());
     }
 

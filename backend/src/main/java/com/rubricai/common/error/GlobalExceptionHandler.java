@@ -1,18 +1,18 @@
 package com.rubricai.common.error;
 
-import com.rubricai.common.web.TraceIdFilter;
+import com.rubricai.common.ratelimit.RateLimitExceededException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
-import java.time.Clock;
-import java.time.Instant;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.slf4j.MDC;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
@@ -23,23 +23,51 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
- * Turns every failure into the one {@link ApiError} format. The generic 500 handler never echoes
- * the exception message or stack trace to the client; details go to the log with the trace id.
+ * Turns every failure raised inside a controller into the one {@link ApiError} format. The generic
+ * 500 handler never echoes the exception message or stack trace to the client; details go to the log
+ * with the trace id.
+ *
+ * <p>Failures raised earlier, in the security filter chain (missing or bad token), never reach this
+ * class. Those are formatted by {@code ApiSecurityErrorHandler} using the same {@link ApiErrorFactory}.
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
-    private final Clock clock;
+    private final ApiErrorFactory errors;
 
-    public GlobalExceptionHandler(Clock clock) {
-        this.clock = clock;
+    public GlobalExceptionHandler(ApiErrorFactory errors) {
+        this.errors = errors;
     }
 
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<ApiError> handleApi(ApiException ex, HttpServletRequest request) {
         return build(ex.getStatus(), ex.getCode(), ex.getMessage(), request, List.of());
+    }
+
+    /** 429 plus a {@code Retry-After} header (seconds) so well-behaved clients know when to come back. */
+    @ExceptionHandler(RateLimitExceededException.class)
+    public ResponseEntity<ApiError> handleRateLimited(RateLimitExceededException ex, HttpServletRequest request) {
+        ApiError body = errors.create(ex.getStatus(), ex.getCode(), ex.getMessage(), request.getRequestURI(), List.of());
+        return ResponseEntity.status(ex.getStatus())
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.getRetryAfterSeconds()))
+                .body(body);
+    }
+
+    /*
+     * Method security (@PreAuthorize) throws inside the controller call, so it lands here and not in
+     * the filter chain's access-denied handler. Without these two handlers the catch-all below would
+     * report a 500 for what is really a 403.
+     */
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<ApiError> handleAccessDenied(AccessDeniedException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(errors.forbidden(request.getRequestURI()));
+    }
+
+    @ExceptionHandler(AuthenticationException.class)
+    public ResponseEntity<ApiError> handleAuthentication(AuthenticationException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(errors.unauthorized(request.getRequestURI()));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -109,14 +137,7 @@ public class GlobalExceptionHandler {
 
     private ResponseEntity<ApiError> build(HttpStatus status, String code, String message,
                                            HttpServletRequest request, List<ApiError.FieldError> fields) {
-        ApiError body = new ApiError(
-                Instant.now(clock),
-                status.value(),
-                code,
-                message,
-                request.getRequestURI(),
-                MDC.get(TraceIdFilter.MDC_KEY),
-                fields);
-        return ResponseEntity.status(status).body(body);
+        return ResponseEntity.status(status)
+                .body(errors.create(status, code, message, request.getRequestURI(), fields));
     }
 }

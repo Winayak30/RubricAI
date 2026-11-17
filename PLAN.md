@@ -502,7 +502,7 @@ Each sub-task is independent and reviewable, and ships its own tests plus an `AR
   3. Real client (OpenAI-compatible HTTP API), with timeouts and error mapping to transient/permanent.
   4. Unit tests for the mocks (determinism, dimension, evidence is a substring) and for the real client with `MockRestServiceServer`.
 - **Relevant context:** sections 2, 6.1, 6.6.
-- **Status:** `[~] awaiting approval`
+- **Status:** `[x] done`
 - **Deviations from the original plan (decided with the user):**
   - `LlmResult` is `LlmResult(String rawOutput)`, not "criterion scores + confidence + raw output". The client does not parse or validate. Parsing, schema validation and the repair retry belong to `LlmResponseValidator` (ST-6).
   - `LlmRequest(systemPrompt, userPrompt, EvaluationContext)`. `EvaluationContext` holds the question text, the criteria (`id`, `description`, `maxMarks`) and the answer text. The real client sends only the two prompts; only the mock reads the context.
@@ -529,7 +529,19 @@ Each sub-task is independent and reviewable, and ships its own tests plus an `AR
   5. Reusable ownership-check helper (moved here from ST-1; returns 404 for another teacher's resource).
   6. Tests: ownership 404, 403 matrix, validation, lock rule, embedding refresh on `model_answer` change.
 - **Relevant context:** sections 3, 4, 9.1, 9.3.
-- **Status:** `[ ] pending`
+- **Status:** `[~] awaiting approval`
+- **Implementation notes (for later sub-tasks):**
+  - No new migration: V1 already has the tables. Packages `com.rubricai.exam.{exam,question,rubric}` plus `ExamAccess`, `Marks`, `QuestionSubmissionGuard` in `com.rubricai.exam`, and `Ownership` in `auth.security`.
+  - **Ownership:** every teacher operation loads through `ExamAccess` (`requireOwnedExam`, `requireOwnedQuestion`, and `requireOwnedQuestionLocked` for writes). A foreign or missing resource gives the same 404 message. Ownership is checked before the submission lock, so a stranger gets 404 and never 409. A wrong role is 403 from `@PreAuthorize`, decided before any lookup. ST-4 and later should reuse `ExamAccess` and `Ownership`.
+  - **Student DTOs:** sealed `ExamView` and `QuestionView` each have a teacher and a public record. The public question record is exactly `id`, `text`, `maxMarks`. No response contains the embedding. The list and detail endpoints are shared by both roles and branch on the caller's role.
+  - **Rubric rule:** `RubricService.isComplete(questionId)` (and the static `isComplete(max, total)`, `marksTotal`) is the call ST-4 uses for 422. The teacher question DTO has `rubricComplete` and `rubricMarksTotal`. The sum is never enforced while editing. Two extra rules beyond the brief: a criterion cannot exceed its question's marks, and question marks cannot be lowered below the largest criterion (both 400 on `maxMarks`).
+  - **Submission guard:** `QuestionSubmissionGuard` has `hasSubmissions(questionId)` and `hasSubmissionsForExam(examId)`. `DefaultQuestionSubmissionGuard` (`@Component`, always false) must be **deleted by ST-4** when it adds the real bean, otherwise there are two beans of the interface. 409 is applied to: delete exam, delete question, create/update/delete criterion, and update question when text or marks change (a change to model answer or keywords is still allowed).
+  - **Embedding:** the call is made before the transaction opens, so no connection or row lock is held during a network call. `QuestionService` uses `TransactionTemplate` for that reason, not `@Transactional`. On create, and on update when `modelAnswer` changed, any `RuntimeException` from the client is caught, one WARN is logged with only the exception class name, and the question is saved with `model_embedding = null` (on update this also clears the old, now stale, vector). The worker (ST-6) must compute a missing embedding on demand.
+  - **Concurrency:** question writes take `SELECT ... FOR UPDATE` on the question row (criteria writes and updates), and question creation locks the exam row, so positions do not repeat and the "has submissions?" check cannot race with the write. There is no concurrent test for this. Positions are `max + 1` and are not reused after a delete.
+  - **Pagination:** `PageRequests.of` caps the size at 100 and fixes the sort (questions and criteria by `position`, exams newest first). A client `sort=` parameter is ignored on purpose.
+  - **Keywords:** `Keywords.normalize` trims, drops blanks and nulls, de-duplicates ignoring case (first spelling wins, `Locale.ROOT`), then checks at most 30 distinct and at most 100 characters each. Limits: exam title 200, question text 5000, model answer 10000, criterion description 1000, `maxMarks` at most 1000.
+  - **Vector mapping:** `hibernate-vector` (`@JdbcTypeCode(SqlTypes.VECTOR)`, `@Array(length = 1536)`) on a `float[]`. `QuestionMappingTest` round-trips it (and `text[]`) through Hibernate against real pgvector.
+  - **Tests:** the new tests use the `mock` profile with a `@MockitoBean` guard and a `@MockitoSpyBean` on `EmbeddingClient` (`AbstractExamTest`). No student-only endpoint exists until ST-4, so the "teacher calling a student-only endpoint" case uses the test-profile `/api/test/student-only`. ST-4 should add the real `POST /submissions` 403 case. 239 tests pass in total (`mvnw verify`).
 
 ### ST-4 — Submission API and job publishing
 - **Intent:** accept answers safely and enqueue work exactly once from the client's point of view.

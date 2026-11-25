@@ -9,3 +9,8 @@ rubricai:
       # Short window so the "limit resets" test does not wait a full minute. It must stay long enough
       # that the six attempts of the 429 test always land inside a single window.
       window-seconds: 6
+    submission:
+      max-attempts: 10
+      window-seconds: 60
+  reconciler:
+    scheduler-enabled: false

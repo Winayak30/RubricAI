@@ -111,9 +111,8 @@ class SubmissionLockTest extends AbstractExamTest {
     }
 
     @Test
-    void theDefaultGuardNeverLocksAnything() {
-        QuestionSubmissionGuard defaultGuard = new DefaultQuestionSubmissionGuard();
-        assertThat(defaultGuard.hasSubmissions(UUID.randomUUID())).isFalse();
-        assertThat(defaultGuard.hasSubmissionsForExam(UUID.randomUUID())).isFalse();
+    void guardDefaultsToFalseWhenUnstubbed() {
+        assertThat(guard.hasSubmissions(UUID.randomUUID())).isFalse();
+        assertThat(guard.hasSubmissionsForExam(UUID.randomUUID())).isFalse();
     }
 }

@@ -21,7 +21,15 @@ class PropertiesValidationTest {
                     ConfigurationPropertiesAutoConfiguration.class, ValidationAutoConfiguration.class))
             .withUserConfiguration(Props.class);
 
-    @EnableConfigurationProperties({JwtProperties.class, ScoringProperties.class, CorsProperties.class, RateLimitProperties.class})
+    @EnableConfigurationProperties({
+            JwtProperties.class,
+            ScoringProperties.class,
+            CorsProperties.class,
+            RateLimitProperties.class,
+            SubmissionProperties.class,
+            StreamProperties.class,
+            ReconcilerProperties.class
+    })
     static class Props {
     }
 
@@ -33,7 +41,15 @@ class PropertiesValidationTest {
             "rubricai.scoring.signal-weights=semantic=0.67,keyword=0.33",
             "rubricai.cors.allowed-origin=http://localhost:5173",
             "rubricai.rate-limit.login.max-attempts=5",
-            "rubricai.rate-limit.login.window-seconds=60"
+            "rubricai.rate-limit.login.window-seconds=60",
+            "rubricai.rate-limit.submission.max-attempts=10",
+            "rubricai.rate-limit.submission.window-seconds=60",
+            "rubricai.submission.max-answer-length=10000",
+            "rubricai.stream.job-stream=eval.jobs",
+            "rubricai.stream.max-len=10000",
+            "rubricai.reconciler.scheduler-enabled=true",
+            "rubricai.reconciler.age-threshold-seconds=30",
+            "rubricai.reconciler.fixed-delay-ms=10000"
     };
 
     @Test
@@ -44,6 +60,18 @@ class PropertiesValidationTest {
             assertThat(scoring.weights().semantic()).isEqualByComparingTo("0.67");
             assertThat(scoring.weights().keyword()).isEqualByComparingTo("0.33");
             assertThat(scoring.gapThreshold()).isEqualTo(0.35);
+
+            SubmissionProperties submission = ctx.getBean(SubmissionProperties.class);
+            assertThat(submission.maxAnswerLength()).isEqualTo(10000);
+
+            StreamProperties stream = ctx.getBean(StreamProperties.class);
+            assertThat(stream.jobStream()).isEqualTo("eval.jobs");
+            assertThat(stream.maxLen()).isEqualTo(10000);
+
+            ReconcilerProperties reconciler = ctx.getBean(ReconcilerProperties.class);
+            assertThat(reconciler.schedulerEnabled()).isTrue();
+            assertThat(reconciler.ageThresholdSeconds()).isEqualTo(30);
+            assertThat(reconciler.fixedDelayMs()).isEqualTo(10000);
         });
     }
 
@@ -69,6 +97,10 @@ class PropertiesValidationTest {
         runner.withPropertyValues(VALID).withPropertyValues("rubricai.rate-limit.login.max-attempts=" + value)
                 .run(ctx -> assertThat(ctx).hasFailed());
         runner.withPropertyValues(VALID).withPropertyValues("rubricai.rate-limit.login.window-seconds=" + value)
+                .run(ctx -> assertThat(ctx).hasFailed());
+        runner.withPropertyValues(VALID).withPropertyValues("rubricai.rate-limit.submission.max-attempts=" + value)
+                .run(ctx -> assertThat(ctx).hasFailed());
+        runner.withPropertyValues(VALID).withPropertyValues("rubricai.rate-limit.submission.window-seconds=" + value)
                 .run(ctx -> assertThat(ctx).hasFailed());
     }
 

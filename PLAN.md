@@ -119,7 +119,7 @@ PostgreSQL 16, extension `vector` created in V1. All PKs are `uuid` (assumption;
 | `exams` | id, teacher_id FK users, title, created_at, updated_at | idx(teacher_id) |
 | `questions` | id, exam_id FK exams (cascade), text, model_answer, keywords `text[]`, max_marks `numeric(5,1)`, model_embedding `vector(N)`, position int, created_at, updated_at | check max_marks > 0; idx(exam_id). N = embedding dimension, fixed in migration (see Assumptions) |
 | `rubric_criteria` | id, question_id FK questions (cascade), description, max_marks `numeric(5,1)`, position int, created_at, updated_at | check max_marks > 0; idx(question_id) |
-| `submissions` | id, question_id FK, student_id FK users, answer_text, idempotency_key, status (`PENDING`/`PROCESSING`/`DONE`/`FAILED`), injection_flag bool default false, attempts int default 0, failure_reason text null, created_at, updated_at | **unique(student_id, idempotency_key)**; idx(student_id, created_at desc); idx(question_id); partial idx(status) where status in (PENDING, PROCESSING); check answer_text length limit |
+| `submissions` | id, question_id FK, student_id FK users, answer_text, idempotency_key, status (`PENDING`/`PROCESSING`/`DONE`/`FAILED`), injection_flag bool default false, attempts int default 0, failure_reason text null, published_at timestamptz null, created_at, updated_at | **unique(student_id, idempotency_key)**; idx(student_id, created_at desc); idx(question_id); partial idx(status) where status in (PENDING, PROCESSING); check answer_text length limit |
 | `evaluations` | id, submission_id, total_ai_score `numeric(5,1)`, total_final_score `numeric(5,1)`, confidence `numeric(4,3)`, status (`AUTO_APPROVED`/`NEEDS_REVIEW`/`REVIEWED`), llm_ratio, semantic_sim, keyword_cov (null when the question has no keywords), **gap** `numeric(4,3)` (= abs(llm_ratio - signal_ratio)), llm_self_confidence (explainability and analytics inputs), reviewed_by FK users null, reviewed_at null, review_comment null, version bigint (JPA `@Version`), created_at, updated_at | **unique(submission_id)**; partial idx(status) where status = NEEDS_REVIEW; check confidence between 0 and 1 |
 | `criterion_scores` | id, evaluation_id FK (cascade), criterion_id FK, ai_score, final_score, justification, evidence (**nullable**: null = the LLM quote could not be verified in the answer) | unique(evaluation_id, criterion_id); check scores >= 0 and score is a multiple of 0.5. `ai_score` is written once. |
 | `evaluation_audit` | id, evaluation_id FK, criterion_id FK null (null = whole-evaluation row), teacher_id FK, action (`OVERRIDE`/`CONFIRM`), old_final_score, new_final_score, reason null, created_at | idx(evaluation_id); append-only (no update/delete in code) |
@@ -529,7 +529,7 @@ Each sub-task is independent and reviewable, and ships its own tests plus an `AR
   5. Reusable ownership-check helper (moved here from ST-1; returns 404 for another teacher's resource).
   6. Tests: ownership 404, 403 matrix, validation, lock rule, embedding refresh on `model_answer` change.
 - **Relevant context:** sections 3, 4, 9.1, 9.3.
-- **Status:** `[~] awaiting approval`
+- **Status:** `[x] completed`
 - **Implementation notes (for later sub-tasks):**
   - No new migration: V1 already has the tables. Packages `com.rubricai.exam.{exam,question,rubric}` plus `ExamAccess`, `Marks`, `QuestionSubmissionGuard` in `com.rubricai.exam`, and `Ownership` in `auth.security`.
   - **Ownership:** every teacher operation loads through `ExamAccess` (`requireOwnedExam`, `requireOwnedQuestion`, and `requireOwnedQuestionLocked` for writes). A foreign or missing resource gives the same 404 message. Ownership is checked before the submission lock, so a stranger gets 404 and never 409. A wrong role is 403 from `@PreAuthorize`, decided before any lookup. ST-4 and later should reuse `ExamAccess` and `Ownership`.
@@ -554,7 +554,17 @@ Each sub-task is independent and reviewable, and ships its own tests plus an `AR
   5. `GET /submissions` and `GET /submissions/{id}` (own only, scores hidden while NEEDS_REVIEW).
   6. Tests: idempotency (including concurrency), 202 contract, 422 on an incomplete rubric, 401/403/404, publisher gap.
 - **Relevant context:** sections 4, 5.2, 9.2.
-- **Status:** `[ ] pending`
+- **Status:** `[~] awaiting approval`
+- **Implementation notes (for later sub-tasks):**
+  - Migration: `V2__submissions.sql` adds the `submissions` table, constraints (status check, attempts check, not-blank check, unique constraint `uk_submissions_student_idempotency`), and indexes (`idx_submissions_student_id_created_at`, `idx_submissions_question_id`, `idx_submissions_pending`).
+  - **Submission API:** `POST /api/submissions` is restricted to `ROLE_STUDENT`. It requires the `Idempotency-Key` header (1–100 printable ASCII characters, validated by `IdempotencyKeys`). Max answer length is configurable via `rubricai.submission.max-answer-length` (default 10,000).
+  - **Idempotency & Race Handling:** The pre-check finds existing rows for `(student_id, idempotency_key)`. Same question and answer returns the existing submission (202). Different question or answer returns 409 Conflict. On concurrent inserts, `uk_submissions_student_idempotency` raises `DataIntegrityViolationException`, which re-reads the existing row and returns it (the losing thread never publishes a duplicate stream record).
+  - **Validation order:** Pre-check / Idempotency check -> Question existence (404) & `RubricService.isComplete(questionId)` (422) -> Database insert.
+  - **Stream Publishing:** `EvalJobPublisher` writes `(submissionId, enqueuedAt, traceId)` to `eval.jobs` using `MAXLEN ~` from config. Publishing is triggered post-commit via `TransactionSynchronization.afterCommit()`. On successful publish, `SubmissionPublisherService` marks `published_at = now()`. If Redis fails, a warning is logged without exposing the student answer, the transaction has already committed, 202 is returned, and `published_at` remains `null`.
+  - **PendingSubmissionReconciler:** Scheduled periodic job (`rubricai.reconciler.fixed-delay-ms`, default 10s) that queries submissions in `PENDING` with `published_at IS NULL` and `created_at <= now() - ageThresholdSeconds` (default 30s). Can be disabled via `rubricai.reconciler.scheduler-enabled=false` for direct test invocation.
+  - **Submission Rate Limiting:** Rate limited per student ID using `RedisRateLimiter` (`rl:submission:<studentId>`, default 10 per 60s, returns 429 with `Retry-After`).
+  - **Student Reads:** `GET /api/submissions` (paginated, newest first) and `GET /api/submissions/{id}` return student's own submissions only (`id`, `questionId`, `status`, `createdAt`, `updatedAt`). Reading another student's submission returns 404. Internal fields (`idempotencyKey`, `failureReason`) are never returned.
+  - **Submission Guard:** `DatabaseQuestionSubmissionGuard` replaces the ST-3 stub and checks real submission existence using `SubmissionRepository`. ST-3 tests continue to pass against the real guard.
 
 ### ST-5 — Stream worker, retry and DLQ
 - **Intent:** a reliable consumer, independent of scoring logic.

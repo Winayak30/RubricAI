@@ -2,30 +2,30 @@
 
 Teachers define exams with per-question rubrics. Students submit descriptive answers, and the system evaluates them against the rubric. See [`spec.md`](spec.md) for the full v2 specification and [`PLAN.md`](PLAN.md) for the implementation plan.
 
-## What exists today (ST-0 scaffold, ST-1 authentication, ST-2 LLM clients, ST-3 exam management)
+## What exists today (ST-0 scaffold, ST-1 auth, ST-2 LLM, ST-3 exam management, ST-4 submissions & publishing)
 
-- Spring Boot 3.5 backend skeleton in [`backend/`](backend) (Java 21, Maven wrapper included), organised by feature package. Feature packages are empty placeholders until their sub-task.
-- Flyway migration V1: `vector` extension and the `users`, `exams`, `questions`, `rubric_criteria` tables. Hibernate runs with `ddl-auto=validate`.
+- Spring Boot 3.5 backend skeleton in [`backend/`](backend) (Java 21, Maven wrapper included), organised by feature package.
+- Flyway migrations V1 (users, exams, questions, criteria, pgvector) and V2 (`submissions` table with idempotency constraint and `published_at`). Hibernate runs with `ddl-auto=validate`.
 - One error format (`ApiError`) for every failing request, a request trace id (`X-Trace-Id` header, in logs and in error bodies), and a `PageResponse` envelope for lists.
-- Startup-validated configuration for JWT, `CONFIDENCE_THRESHOLD`, `GAP_THRESHOLD` and `SIGNAL_WEIGHTS`. The app refuses to start on bad values.
+- Startup-validated configuration for JWT, CORS, rate limits, streams, reconciler, and scoring/LLM properties.
 - `GET /actuator/health` (public).
-- Authentication: `POST /api/auth/register` and `POST /api/auth/login`. Passwords are hashed with BCrypt, login returns a signed JWT (HS256) with its expiry and role, and every other endpoint requires `Authorization: Bearer <token>`. Roles are `TEACHER` and `STUDENT`, enforced with method security.
-- Login is rate limited to 5 attempts per minute per client IP and email (Redis). The 6th attempt returns 429 with a `Retry-After` header. Limits are set under `rubricai.rate-limit.login` in `application.yml`.
-- 401, 403 and 429 use the same `ApiError` body as every other error. CORS allows only `FRONTEND_ORIGIN`.
-- The app refuses to start if `JWT_SECRET` is missing or shorter than 32 characters.
-- LLM access behind two interfaces, `LlmClient` and `EmbeddingClient`. With the `mock` profile, deterministic keyless mocks are used (word-hash embeddings, rubric-overlap scoring with verbatim evidence, and trigger markers such as `[[mock:fail-transient]]` for failure demos). Without it, one OpenAI-compatible HTTP client is used (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`, `EMBEDDING_MODEL`, `EMBEDDING_DIMENSION`), with timeouts and a transient/permanent error mapping. The app refuses to start without an API key unless the `mock` profile is active. Only question saving uses the embedding client so far.
-- Exam, question and rubric-criterion management (all under `/api`, JWT required):
-  - Teachers: `GET/POST /exams`, `PUT/DELETE /exams/{id}`, `POST /exams/{id}/questions`, `PUT/DELETE /questions/{id}`, and `GET/POST /questions/{id}/criteria`, `PUT/DELETE /questions/{id}/criteria/{criterionId}`. A teacher sees and changes only their own exams. Someone else's exam, question or criterion returns 404, and the wrong role returns 403.
-  - Students: `GET /exams`, `GET /exams/{id}`, `GET /exams/{id}/questions` and `GET /questions/{id}`. They see every exam, but a question shows only `id`, `text` and `maxMarks`: never the model answer, keywords or embedding.
-  - Marks are greater than 0 and multiples of 0.5. A criterion cannot be worth more than its question. Keywords are trimmed, de-duplicated ignoring case, at most 30 of 100 characters each.
-  - A teacher's question shows `rubricComplete` and `rubricMarksTotal` (do the criteria add up to the question's marks?). It is not enforced while you add criteria. Submissions will require it in a later step.
-  - Saving a question computes an embedding of the model answer, and recomputes it only when the model answer changes. If the embedding call fails, the question is still saved and the embedding is computed later.
-  - Questions get the next position automatically and lists are sorted by it. Lists are paged (`page`, `size`, size capped at 100). Deleting an exam deletes its questions and criteria.
-  - Once submissions exist (they cannot yet, until submissions are built), deleting an exam or question, changing a rubric, and changing a question's text or marks will return 409.
-- `docker-compose.yml` with PostgreSQL 16 + pgvector and Redis 7, both with healthchecks.
-- Tests: Testcontainers integration tests (PostgreSQL + pgvector, Redis) for the schema, register and login, the 401/403 matrix, token tampering and expiry, rate limiting, exam ownership (404), the role matrix, validation, answer-key leak checks on student responses, the submission lock, embedding refresh and failure, rubric completeness, cascade delete, pagination and the pgvector round trip, plus unit tests for JWT handling, configuration validation, the mock clients, and the real LLM client (against a mocked HTTP server, so no network or key is needed).
-
-There are no submission or evaluation endpoints yet.
+- Authentication: `POST /api/auth/register` and `POST /api/auth/login`. Passwords are hashed with BCrypt, login returns a signed JWT (HS256) with its expiry and role. Roles are `TEACHER` and `STUDENT`.
+- Login is rate limited to 5 attempts per minute per client IP and email.
+- LLM access behind `LlmClient` and `EmbeddingClient` interfaces with deterministic mocks (`mock` profile) and OpenAI-compatible client.
+- Exam, question and rubric-criterion management:
+  - Teachers: full CRUD on own exams, questions, and criteria with ownership enforcement.
+  - Students: read-only access with answer keys and embeddings stripped.
+  - Submission guard prevents deleting exams/questions or changing rubrics and question marks once submissions exist.
+- Submissions & Job Publishing (ST-4):
+  - `POST /api/submissions` (STUDENT only): requires `Idempotency-Key` header (1–100 printable chars) and validates rubric completeness (422 if incomplete). Returns 202 Accepted with `Location`.
+  - Idempotent: Replaying the same key and same body returns the original 202 submission. Replaying the same key with different question/answer returns 409 Conflict.
+  - Unique constraint race guard: Concurrent submissions safely yield 1 database row and 1 Redis stream message.
+  - After-commit Redis publishing: Evaluation jobs published to `eval.jobs` Redis stream post-commit; on success `published_at` is set.
+  - `PendingSubmissionReconciler`: Scheduled background task recovers and publishes any unpublished pending submissions if Redis was temporarily unavailable.
+  - Submission rate limiting: 10 per minute per student (429 with `Retry-After`).
+  - Student submission reads: `GET /api/submissions` (paginated, newest first) and `GET /api/submissions/{id}` (own submissions only; returns 404 for other students).
+- `docker-compose.yml` with PostgreSQL 16 + pgvector and Redis 7.
+- Integration tests with Testcontainers covering auth, exams, submissions, idempotency, concurrency, rate limits, publisher gap & reconciliation, and submission guards.
 
 ## Prerequisites
 
@@ -120,6 +120,48 @@ try {
 } catch {
     "student POST /api/exams -> HTTP $([int]$_.Exception.Response.StatusCode)"
 }
+```
+
+### Try the submission API (idempotency & stream publishing)
+
+With the backend running under the `mock` profile (new PowerShell window):
+
+```powershell
+$base = "http://localhost:8080"
+$run = [guid]::NewGuid().ToString("N").Substring(0, 8)
+
+function Register-AndLogin($email, $role) {
+    $body = @{ email = $email; password = "password123"; role = $role } | ConvertTo-Json
+    Invoke-RestMethod -Method Post -Uri "$base/api/auth/register" -ContentType application/json -Body $body | Out-Null
+    $login = @{ email = $email; password = "password123" } | ConvertTo-Json
+    $token = (Invoke-RestMethod -Method Post -Uri "$base/api/auth/login" -ContentType application/json -Body $login).accessToken
+    return @{ Authorization = "Bearer $token" }
+}
+$teacher = Register-AndLogin "teacher-$run@example.com" "TEACHER"
+$student = Register-AndLogin "student-$run@example.com" "STUDENT"
+
+# Teacher creates exam, question (10 marks), and rubric criterion (10 marks)
+$exam = Invoke-RestMethod -Method Post -Uri "$base/api/exams" -Headers $teacher -ContentType application/json `
+    -Body (@{ title = "Chemistry Quiz" } | ConvertTo-Json)
+$question = Invoke-RestMethod -Method Post -Uri "$base/api/exams/$($exam.id)/questions" -Headers $teacher -ContentType application/json `
+    -Body (@{ text = "Explain covalent bonding."; modelAnswer = "Sharing electrons."; keywords = @("covalent"); maxMarks = 10 } | ConvertTo-Json)
+Invoke-RestMethod -Method Post -Uri "$base/api/questions/$($question.id)/criteria" -Headers $teacher -ContentType application/json `
+    -Body (@{ description = "Sharing electrons"; maxMarks = 10 } | ConvertTo-Json) | Out-Null
+
+# Student submits answer (Idempotency-Key header is required)
+$headers = $student + @{ "Idempotency-Key" = "sub-key-$run" }
+$subBody = @{ questionId = $question.id; answerText = "Atoms share electrons to achieve stability." } | ConvertTo-Json
+
+# First submission: 202 Accepted
+$res1 = Invoke-RestMethod -Method Post -Uri "$base/api/submissions" -Headers $headers -ContentType application/json -Body $subBody
+"Submission 1 ID: $($res1.id), status: $($res1.status)"
+
+# Replay with same key: returns the SAME submission ID (202 Accepted)
+$res2 = Invoke-RestMethod -Method Post -Uri "$base/api/submissions" -Headers $headers -ContentType application/json -Body $subBody
+"Submission 2 ID: $($res2.id), status: $($res2.status)"
+
+# Check the Redis stream length (should be 1, because replay did not publish a duplicate)
+# docker compose exec redis redis-cli XLEN eval.jobs
 ```
 
 If port 5432 is already in use on your machine, set `POSTGRES_PORT` (for example `5433`) and the same port in `DB_URL` in `.env`.

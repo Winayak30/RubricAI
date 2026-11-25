@@ -74,3 +74,16 @@ rubricai:
     login:
       max-attempts: 5
       window-seconds: 60
+    # Submission is keyed by student ID.
+    submission:
+      max-attempts: ${SUBMISSION_RATE_LIMIT_MAX:10}
+      window-seconds: ${SUBMISSION_RATE_LIMIT_WINDOW:60}
+  submission:
+    max-answer-length: ${SUBMISSION_MAX_ANSWER_LENGTH:10000}
+  stream:
+    job-stream: ${JOB_STREAM:eval.jobs}
+    max-len: ${JOB_STREAM_MAX_LEN:10000}
+  reconciler:
+    scheduler-enabled: ${RECONCILER_SCHEDULER_ENABLED:true}
+    age-threshold-seconds: ${RECONCILER_AGE_THRESHOLD_SECONDS:30}
+    fixed-delay-ms: ${RECONCILER_FIXED_DELAY_MS:10000}

@@ -9,11 +9,13 @@ import org.springframework.validation.annotation.Validated;
 
 /**
  * Redis rate-limit rules, set in application.yml. Each rule allows {@code maxAttempts} requests per
- * {@code windowSeconds}. Only login is limited so far; the submission rule is added with ST-4.
+ * {@code windowSeconds}.
  */
 @Validated
 @ConfigurationProperties(prefix = "rubricai.rate-limit")
-public record RateLimitProperties(@Valid @NotNull Rule login) {
+public record RateLimitProperties(
+        @Valid @NotNull Rule login,
+        @Valid @NotNull Rule submission) {
 
     public record Rule(
             @Min(value = 1, message = "maxAttempts must be at least 1") int maxAttempts,

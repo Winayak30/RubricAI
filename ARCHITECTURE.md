@@ -2,15 +2,15 @@
 
 This document records the flow, the design decisions and the reasons for them. It is updated after every feature. See [`PLAN.md`](PLAN.md) for the full plan and [`spec.md`](spec.md) for the specification.
 
-Status: ST-0 (scaffold and infrastructure), ST-1 (authentication and security), ST-2 (LLM abstraction and mocks) and ST-3 (exam, question and rubric management, awaiting approval). Sections marked *planned* describe agreed design that is not built yet.
+Status: ST-0 (scaffold and infrastructure), ST-1 (authentication and security), ST-2 (LLM abstraction and mocks), ST-3 (exam, question and rubric management, completed), and ST-4 (submission API and job publishing, awaiting approval). Sections marked *planned* describe agreed design that is not built yet.
 
 ## 1. System overview
 
-A modular monolith. One Spring Boot application will serve the REST API and run the evaluation worker. PostgreSQL 16 (with pgvector) is the system of record. Redis 7 will carry the job stream and is already used for rate limiting.
+A modular monolith. One Spring Boot application will serve the REST API and run the evaluation worker. PostgreSQL 16 (with pgvector) is the system of record. Redis 7 carries the job stream and rate limiting.
 
-**Built now:** the application skeleton, the Flyway-managed schema for users, exams, questions and rubric criteria, the shared error/trace/pagination plumbing, validated configuration, the local infrastructure (Docker Compose), authentication (register, login, JWT, role-based access, login rate limiting), the LLM and embedding clients behind interfaces (deterministic mocks and one OpenAI-compatible HTTP client), and exam, question and rubric-criterion management with ownership, student-safe views and embedding on save. Only `QuestionService` calls the embedding client so far.
+**Built now:** the application skeleton, the Flyway-managed schema for users, exams, questions, rubric criteria and submissions, the shared error/trace/pagination plumbing, validated configuration, the local infrastructure (Docker Compose), authentication (register, login, JWT, role-based access, login rate limiting), LLM and embedding clients behind interfaces (deterministic mocks and OpenAI-compatible client), exam/question/rubric-criterion management with ownership, student-safe views, embedding on save, submission API with idempotency and rate limiting, after-commit Redis stream publishing, pending submission reconciler, and real database question submission guard.
 
-**Planned:** submissions (ST-4), stream worker (ST-5), evaluation pipeline (ST-6), review and override (ST-7), analytics (ST-8), observability (ST-9), frontend (ST-10).
+**Planned:** stream worker (ST-5), evaluation pipeline (ST-6), review and override (ST-7), analytics (ST-8), observability (ST-9), frontend (ST-10).
 
 ## 2. Package layout
 
@@ -18,16 +18,16 @@ Package by feature under `com.rubricai`. Dependencies run controller -> service 
 
 | Package | Purpose | State |
 |---|---|---|
-| `common.config` | Validated properties (`JwtProperties`, `CorsProperties`, `RateLimitProperties`, `ScoringProperties`, `SignalWeights`, `LlmProperties`), `Clock` bean | built |
-| `common.error` | `ApiError`, `ApiErrorFactory`, `GlobalExceptionHandler`, `ApiException`, `NotFoundException`, `ConflictException`, `InvalidRequestException` | built |
+| `common.config` | Validated properties (`JwtProperties`, `CorsProperties`, `RateLimitProperties`, `SubmissionProperties`, `StreamProperties`, `ReconcilerProperties`, `ScoringProperties`, `SignalWeights`, `LlmProperties`), `Clock` bean | built |
+| `common.error` | `ApiError`, `ApiErrorFactory`, `GlobalExceptionHandler`, `ApiException`, `NotFoundException`, `ConflictException`, `InvalidRequestException`, `UnprocessableEntityException` | built |
 | `common.web` | `TraceIdFilter`, `PageResponse`, `PageRequests` | built |
 | `common.ratelimit` | `RedisRateLimiter`, `RateLimitResult`, `RateLimitExceededException` | built |
 | `common.validation` | `@Utf8MaxBytes`, `@HalfStep` | built |
 | `auth.user`, `auth.dto`, `auth.service`, `auth.controller` | `User`, `Role`, `UserRepository`, `AuthService`, `AuthController`, request and response DTOs | built |
 | `auth.security` | `JwtService`, `JwtAuthFilter`, `SecurityConfig`, `ApiSecurityErrorHandler`, `JwtSecretStartupCheck`, `AuthenticatedUser`, `IssuedToken`, `Ownership` | built |
-| `exam` | `ExamAccess` (ownership lookups), `QuestionSubmissionGuard` and its default, `Marks` | built |
+| `exam` | `ExamAccess` (ownership lookups), `QuestionSubmissionGuard`, `Marks` | built |
 | `exam.exam`, `exam.question`, `exam.rubric` | Entities, repositories, services, controllers and DTOs for exams, questions (plus `Keywords`) and criteria (plus `RubricService`) | built |
-| `submission.*` | Submissions, job publishing | placeholder |
+| `submission`, `submission.dto`, `submission.publish` | `Submission`, `SubmissionRepository`, `SubmissionService`, `SubmissionController`, `DatabaseQuestionSubmissionGuard`, `EvalJobPublisher`, `SubmissionPublisherService`, `PendingSubmissionReconciler` | built |
 | `evaluation.*` | Worker, pipeline, scoring, review, analytics | placeholder |
 | `llm` | `LlmClient`, `EmbeddingClient`, `LlmRequest`, `LlmResult`, `EvaluationContext`, `TransientLlmException`, `PermanentLlmException` | built |
 | `llm.mock` | `MockLlmClient`, `MockEmbeddingClient`, `MockText` (`@Profile("mock")`) | built |
@@ -215,6 +215,79 @@ All use the `mock` profile (`AbstractExamTest`) with a Mockito mock for the subm
 - `ExamLifecycleTest`: positions, ordering, own-versus-all lists, cascade delete.
 - `PaginationTest`: the cap at 100 on every list, paging, fixed sort.
 - `QuestionMappingTest`: vector and `text[]` round trip through Hibernate against real pgvector.
+
+## 8b. Submission API and job publishing (ST-4)
+
+```
+Student -> POST /api/submissions (Idempotency-Key) -> SubmissionController -> SubmissionService
+                                                                |
+                                                      1. Rate limit check (Redis, rl:submission:<studentId>)
+                                                      2. Validate Idempotency-Key header & answer length
+                                                      3. Pre-check existing (studentId, idempotencyKey)
+                                                      4. Semantic validation (question exists 404, rubric complete 422)
+                                                      5. Insert PENDING in DB tx (unique constraint handles race)
+                                                      6. After-commit synchronization -> EvalJobPublisher (XADD eval.jobs)
+                                                      7. On XADD success -> mark published_at = now()
+                                                         (If Redis down -> leave published_at null, reconciler picks up)
+```
+
+### Endpoints
+
+| Path | Student | Teacher | Notes |
+|---|---|---|---|
+| `POST /api/submissions` | 202 Accepted + `Location` | 403 | Requires `Idempotency-Key` header (1–100 printable chars). Rate limited (10/min default). |
+| `GET /api/submissions` | 200 PageResponse | 403 | Own submissions only, newest first (`createdAt` desc). Paged. |
+| `GET /api/submissions/{id}` | 200 DTO (or 404) | 403 | Own submission only. Another student's submission returns 404 (does not leak existence). |
+
+### Idempotency and Race Safety
+- Every submission requires the `Idempotency-Key` header (1 to 100 printable ASCII characters, regex `^[ -~]{1,100}$`).
+- **Replays:** If a record already exists with the same `(student_id, idempotency_key)`:
+  - If `questionId` and `answerText` match: returns the original submission (`202 Accepted` with existing `id`, `status: PENDING`, `Location: /api/submissions/{id}`). No duplicate entry is published to Redis.
+  - If `questionId` or `answerText` differs: returns `409 Conflict`.
+- **Concurrent Requests:** The database unique constraint `uk_submissions_student_idempotency` guards against race conditions. If concurrent requests pass the pre-check, only one insert succeeds. The losing transaction catches `DataIntegrityViolationException`, queries the existing row, and returns it. The loser's `afterCommit` hook is never registered, so only one job is published to Redis.
+
+### Semantic Validation
+- Question existence: checked via `RubricService.isComplete(questionId)`. If the question does not exist, `Ownership.notFound("Question")` throws `404`.
+- Rubric completeness: `RubricService.isComplete(questionId)` must be `true` (`sum(criteria.maxMarks) == question.maxMarks`). If `false`, returns `422 Unprocessable Entity` (`INCOMPLETE_RUBRIC`).
+
+### Redis Stream Publishing and Reconciler
+- `EvalJobPublisher` sends jobs to `eval.jobs` with fields: `submissionId`, `enqueuedAt`, and `traceId`. It trims the stream using `MAXLEN ~` from configuration (`rubricai.stream.max-len`).
+- **After-Commit Publishing:** The publisher is called only after the database transaction commits via Spring's `TransactionSynchronizationManager.registerSynchronization.afterCommit()`.
+- **Failure Handling:** If Redis is down or unreachable during publish:
+  - A warning is logged without exposing the student answer text or sensitive details.
+  - The HTTP request still returns `202 Accepted`.
+  - The database row has `published_at = null`.
+- **`PendingSubmissionReconciler`:** A scheduled background task runs periodically (`rubricai.reconciler.fixed-delay-ms`, default 10s). It queries submissions in `PENDING` where `published_at IS NULL` and `created_at <= now() - ageThresholdSeconds` (default 30s). When found, it republishes them to Redis and sets `published_at`. Can be toggled with `rubricai.reconciler.scheduler-enabled`.
+
+### Rate Limiting
+- Submissions are rate limited per student ID using `RedisRateLimiter` with key `rl:submission:<studentId>`.
+- Default: 10 submissions per 60 seconds (`rubricai.rate-limit.submission.max-attempts` and `window-seconds`).
+- Exceeding the limit throws `RateLimitExceededException` (HTTP `429 Too Many Requests` with `Retry-After` header).
+
+### Real Question Submission Guard
+- `DatabaseQuestionSubmissionGuard` implements `QuestionSubmissionGuard` using `SubmissionRepository` (`existsByQuestionId` and `existsForExam`).
+- Once a submission exists for a question or exam, modifications to exam structure, criteria, and question text/marks are rejected with `409 Conflict`.
+
+### Tests
+- `SubmissionApiTest`:
+  - 202 contract, Location header, response structure.
+  - Idempotency replay returns same ID and keeps Redis stream length at 1.
+  - 10 concurrent threads with same key result in exactly 1 row in DB and 1 job in Redis stream.
+  - Different students using same key are independent.
+  - Same key with changed question/answer returns 409 Conflict.
+  - Missing or invalid `Idempotency-Key` header returns 400.
+  - Blank or oversized `answerText` returns 400.
+  - Incomplete rubric returns 422. Unknown question returns 404.
+  - Role checks: teacher returns 403, unauthenticated returns 401.
+  - Student B reading student A's submission returns 404.
+  - GET `/api/submissions` returns only own submissions, newest first, paginated.
+  - Rate limiting: 11th request in window returns 429 with `Retry-After`.
+- `SubmissionPublishAndReconcileTest`:
+  - When Redis publish fails post-commit, `published_at` remains null.
+  - After Redis recovers, reconciler finds aged pending submissions, publishes to stream, and sets `published_at`.
+  - Subsequent reconciler runs publish 0.
+- `DatabaseQuestionSubmissionGuardTest`:
+  - Real guard integration with database: prevents exam/question deletes and rubric edits once a submission exists.
 
 ## 9. LLM abstraction (ST-2)
 

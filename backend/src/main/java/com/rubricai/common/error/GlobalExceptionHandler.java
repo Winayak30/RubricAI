@@ -134,6 +134,12 @@ public class GlobalExceptionHandler {
                 "The resource was modified by someone else. Reload and try again.", request, List.of());
     }
 
+    @ExceptionHandler(org.springframework.security.web.firewall.RequestRejectedException.class)
+    public ResponseEntity<ApiError> handleRequestRejected(org.springframework.security.web.firewall.RequestRejectedException ex,
+                                                          HttpServletRequest request) {
+        return build(HttpStatus.BAD_REQUEST, "INVALID_HEADER", "Request header contains invalid characters", request, List.of());
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiError> handleUnexpected(Exception ex, HttpServletRequest request) {
         log.error("Unhandled exception for {} {}", request.getMethod(), request.getRequestURI(), ex);

@@ -183,4 +183,4 @@ All settings come from environment variables. See [`.env.example`](.env.example)
 
 ## Future Scope
 
-Everything in [`PLAN.md`](PLAN.md) beyond ST-3 is not built yet: submissions, the Redis Streams evaluation worker, hybrid scoring (nothing evaluates answers yet), the review queue, analytics, observability, the React frontend, and the backend service in Docker Compose.
+Everything in [`PLAN.md`](PLAN.md) beyond ST-4 is not built yet: the Redis Streams evaluation worker, hybrid scoring (nothing evaluates answers yet), the review queue, analytics, observability, the React frontend, and the backend service in Docker Compose.

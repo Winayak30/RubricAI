@@ -123,6 +123,10 @@ class SubmissionPublishAndReconcileTest extends AbstractAuthTest {
         // Stream has 0 entries
         assertThat(redis.opsForStream().size(STREAM)).isEqualTo(0L);
 
+        // Fresh submission (younger than 30s threshold) is NOT reconciled yet
+        assertThat(reconciler.reconcile()).isEqualTo(0);
+        assertThat(redis.opsForStream().size(STREAM)).isEqualTo(0L);
+
         // Age the submission so it qualifies for reconciliation (older than 30s)
         jdbc.update("UPDATE submissions SET created_at = created_at - interval '60 seconds' WHERE id = ?", submissionId);
 

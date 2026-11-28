@@ -674,3 +674,55 @@ Each sub-task is independent and reviewable, and ships its own tests plus an `AR
 | 15 | IDs, package name | UUID PKs and `com.rubricai`. |
 | 16 | Audit table | `evaluation_audit` is added (not in the spec's domain list) to satisfy "full audit trail of overrides". |
 
+---
+
+## Frontend polish log
+
+Code-based design critique across all 8 screens (Chrome DevTools subagent could not attach on this host; visual confirmation in Chrome pending):
+
+- **Foundations (`tailwind.config.ts`, `src/index.css`, `index.html`, primitives):**
+  1. `ink-muted` and `rule` classes were referenced across pages without definitions in `tailwind.config.ts`, causing muted text and hairline borders to lose intended palette contrast.
+  2. Ochre text (`#B7791F` on `#F6F1E7`, contrast ~3.23:1) failed WCAG AA for small text; introduced `#8A5600` (`ochre-ink`, 5.46:1 on paper, 4.90:1 on paper-dark) while preserving `#B7791F` fill for evidence highlighter marks.
+  3. Three font weights (`400;500;600`) were loaded per family and mixed with one-off buttons/inputs; normalized to two weights (`400;600`) and extracted `Button`, `RuledInput`, `RuledTextarea`, `Chip`, `MarginMark`, `HighlightedText`, `LedgerTable`, `RuledSkeleton`, and `SignalScale`.
+
+- **Screen 1 — Login / Register (`LoginPage.tsx`):**
+  1. Primary `"Open workspace"` submit CTA used `bg-ink` instead of the single red-pen primary action.
+  2. Email, password, and role controls used inline input markup instead of shared `RuledInput` and `rounded-xs` focusable controls.
+  3. Mixed spacing (`py-3.5`, `gap-2.5`, `px-3.5`) and three font weights broke the 8px grid and weight limit.
+
+- **Screen 2 — Teacher Exams (`TeacherExamsPage.tsx`):**
+  1. `"New exam"` and create CTA competed in black ink; normalized to red-pen primary vs secondary ink outline.
+  2. Ledger table duplicated raw markup and missed defined hairline rules (`rule`); replaced with `LedgerTable` inside a scrolling container.
+  3. Empty state used two sentences instead of one concise serif directive telling the teacher what to do next.
+
+- **Screen 3 — Exam & Rubric Builder (`ExamBuilderPage.tsx`):**
+  1. `"Add question"` and `"Save question"` competed equally in black ink; reserved red-pen for the primary save action.
+  2. Criteria rows and model answer inputs mixed spacing (`gap-1.5`, `p-5`) and three weights instead of `RuledInput`/`RuledTextarea` on an 8px rhythm.
+  3. Reference-material tag used ad-hoc styling instead of `Chip`; standardized empty states to one serif sentence.
+
+- **Screen 4 — Student Exams & Submit (`StudentExamsPage.tsx`, `StudentSubmitPage.tsx`):**
+  1. Primary button `"Submit answer for evaluation"` used `bg-ink` and wordy copy; changed to red-pen `Button` reading `"Submit answer"`.
+  2. Answer textarea duplicated `.ruled-paper` inline classes instead of sharing `RuledTextarea`, with `text-ochre` failing AA on `Being evaluated`.
+  3. Stepper/panel margins used uneven `pt-5`/`pb-5` steps rather than uniform `8px` multiples.
+
+- **Screen 5 — Student Submissions & Result (`StudentSubmissionsPage.tsx`, `StudentSubmissionResultPage.tsx`):**
+  1. `NEEDS_REVIEW` `"Awaiting teacher review"` notices used `#B7791F` text (`3.23:1` contrast fail on paper); switched to `ochre-ink` + `Chip`.
+  2. Answer prose lacked explicit `18px` (`1.125rem`), `1.7` line-height, and `68ch` max width for reading comfort.
+  3. Submissions table duplicated raw table styling instead of `LedgerTable`, and empty state was multi-sentence.
+
+- **Screen 6 — Review Queue (`ReviewQueuePage.tsx`):**
+  1. Flag chips used inline `span` classes with low-contrast ochre text instead of the shared `Chip` primitive (`ochre-ink` / `red-pen`).
+  2. Exam filter `<select>` lacked unified hairline border, `rounded-xs`, and `150-250ms ease-out` transition tokens.
+  3. Queue row metrics broke alignment awkwardly near `820px` and used `10px` headers without consistent 8px spacing.
+
+- **Screen 7 — Review Detail Hero (`ReviewDetailPage.tsx`):**
+  1. Top of screen lacked an immediate Level-1 Verdict header (`Status` chip + `Confidence` + primary/secondary decision controls) readable in one second before scrolling into the paper and audit ledger.
+  2. `"Approve as is"` used solid green (`bg-approved`) and `"Save score overrides"` used `bg-ink`; aligned copy & color discipline to secondary `"Confirm marks"` and red-pen primary `"Save override"`, plus marked changed criterion rows visually (`Modified` chip + red left rule) and aligned AI/Final columns.
+  3. `"Why this was flagged"` horizontal scale lacked an extracted `SignalScale` primitive with explicit numeric threshold labels and `gap` annotation, and student answer prose was `17px` without `68ch` measure.
+
+- **Screen 8 — How Scoring Works (`HowScoringWorksPage.tsx`):**
+  1. Pipeline SVG shrank unreadably on narrow (`820px` / mobile) screens without horizontal overflow wrapper.
+  2. Threshold terms (`LOW_CONFIDENCE`, `LARGE_GAP`, `INJECTION_SUSPECTED`) used raw spans instead of the shared `Chip` primitive with AA-safe colors.
+  3. Back button and section typography mixed three font weights and non-8px gaps (`mt-1.5`, `space-y-1.5`).
+
+

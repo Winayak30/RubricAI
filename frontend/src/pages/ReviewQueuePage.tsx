@@ -2,23 +2,16 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { FlagReason, ReviewQueueItem } from '../api/types';
+import { ButtonLink } from '../components/Button';
+import { Chip } from '../components/Chip';
 import { ErrorBanner } from '../components/ErrorBanner';
-import { formatScore } from '../components/MarginScore';
+import { formatScore } from '../components/MarginMark';
 import { RuledSkeleton } from '../components/RuledSkeleton';
 
-const REASON_META: Record<FlagReason, { label: string; className: string }> = {
-  INJECTION_SUSPECTED: {
-    label: 'Injection suspected',
-    className: 'border-red-pen bg-red-pen/10 text-red-pen',
-  },
-  LARGE_GAP: {
-    label: 'Large gap',
-    className: 'border-ochre/70 bg-ochre/10 text-ochre',
-  },
-  LOW_CONFIDENCE: {
-    label: 'Low confidence',
-    className: 'border-ink/40 bg-paper-dark text-ink',
-  },
+const REASON_META: Record<FlagReason, { label: string; tone: 'flag' | 'warning' | 'neutral' }> = {
+  INJECTION_SUSPECTED: { label: 'Injection suspected', tone: 'flag' },
+  LARGE_GAP: { label: 'Large gap', tone: 'warning' },
+  LOW_CONFIDENCE: { label: 'Low confidence', tone: 'neutral' },
 };
 
 export function ReviewQueuePage() {
@@ -47,8 +40,8 @@ export function ReviewQueuePage() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl px-6 py-10">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-5">
+    <div className="mx-auto max-w-6xl px-6 py-8">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-6">
         <div>
           <p className="font-mono text-xs uppercase tracking-widest text-red-pen">
             Examiner Desk · Lowest Confidence First
@@ -57,14 +50,17 @@ export function ReviewQueuePage() {
         </div>
 
         <div className="flex items-center gap-3">
-          <label htmlFor="review-exam-filter" className="font-mono text-xs uppercase tracking-wider text-ink-muted">
+          <label
+            htmlFor="review-exam-filter"
+            className="font-mono text-xs uppercase tracking-wider text-ink-muted"
+          >
             Exam
           </label>
           <select
             id="review-exam-filter"
             value={examId}
             onChange={(e) => handleExamFilterChange(e.target.value)}
-            className="border border-rule bg-paper px-3 py-2 text-sm text-ink focus:border-ink focus:outline-none"
+            className="rounded-xs border border-rule bg-paper-sheet px-3 py-2 text-sm text-ink transition-colors duration-150 ease-out focus:border-ink focus:outline-none"
           >
             <option value="">All exams</option>
             {exams.map((ex) => (
@@ -87,45 +83,38 @@ export function ReviewQueuePage() {
           <RuledSkeleton lines={5} label="Loading flagged evaluations" />
         </div>
       ) : items.length === 0 ? (
-        <div className="mt-10 border border-rule bg-paper-dark/30 p-12 text-center">
-          <p className="font-mono text-xs uppercase tracking-widest text-approved">Queue clear</p>
-          <h2 className="mt-2 font-serif text-2xl text-ink">
-            No answers await review right now
-          </h2>
-          <p className="mt-2 text-sm text-ink-muted">
-            Submissions with low confidence, large signal divergence, or suspected prompt injection
-            appear here ordered by lowest confidence first.
+        <div className="mt-8 rounded-xs border border-rule bg-paper-sheet p-12 text-center">
+          <Chip tone="approved">Queue clear</Chip>
+          <p className="mt-4 font-serif text-xl text-ink">
+            All flagged answers have been reviewed — return to your exams ledger when students submit again.
           </p>
           <div className="mt-6">
-            <Link
-              to="/teacher/exams"
-              className="border border-ink px-4 py-2 text-sm font-medium text-ink hover:bg-ink hover:text-paper"
-            >
-              Return to Exam Ledger
-            </Link>
+            <ButtonLink to="/teacher/exams" variant="secondary">
+              Return to exams
+            </ButtonLink>
           </div>
         </div>
       ) : (
-        <div className="mt-8 divide-y divide-rule border-y border-rule">
+        <div className="mt-6 divide-y divide-rule border-y border-rule">
           {items.map((item) => (
             <Link
               key={item.evaluationId}
               to={`/teacher/reviews/${item.evaluationId}`}
-              className="block py-5 transition-colors hover:bg-paper-dark/45"
+              className="block py-6 transition-colors duration-150 ease-out hover:bg-paper-dark/45"
             >
-              <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                 <div className="min-w-0 flex-1 space-y-2">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                    <span className="font-mono font-medium text-ink">{item.studentEmail}</span>
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-ink-muted">
+                    <span className="font-semibold text-ink">{item.studentEmail}</span>
                     <span>·</span>
                     <span>{item.examTitle}</span>
                     <span>·</span>
-                    <span className="font-mono">
+                    <span className="tabular-nums">
                       {new Date(item.createdAt).toLocaleString()}
                     </span>
                   </div>
 
-                  <p className="font-serif text-lg font-medium text-ink">
+                  <p className="font-serif text-lg font-semibold leading-snug text-ink">
                     {item.questionText}
                   </p>
 
@@ -133,46 +122,43 @@ export function ReviewQueuePage() {
                     {item.reasons.map((reason) => {
                       const meta = REASON_META[reason] ?? {
                         label: reason,
-                        className: 'border-rule bg-paper-dark text-ink',
+                        tone: 'neutral' as const,
                       };
                       return (
-                        <span
-                          key={reason}
-                          className={`border px-2 py-0.5 font-mono text-[11px] font-medium ${meta.className}`}
-                        >
+                        <Chip key={reason} tone={meta.tone}>
                           {meta.label}
-                        </span>
+                        </Chip>
                       );
                     })}
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-6 text-right">
-                  <div>
-                    <p className="font-mono text-[10px] uppercase tracking-widest text-ink-muted">
+                <div className="flex flex-wrap items-center gap-6 lg:shrink-0 lg:justify-end">
+                  <div className="text-left lg:text-right">
+                    <p className="font-mono text-[11px] uppercase tracking-widest text-ink-muted">
                       Confidence
                     </p>
                     <p className="font-mono text-base font-semibold tabular-nums text-red-pen">
                       {Math.round(Number(item.confidence) * 100)}%
                     </p>
                   </div>
-                  <div>
-                    <p className="font-mono text-[10px] uppercase tracking-widest text-ink-muted">
-                      Signal gap
+                  <div className="text-left lg:text-right">
+                    <p className="font-mono text-[11px] uppercase tracking-widest text-ink-muted">
+                      Gap
                     </p>
                     <p className="font-mono text-base tabular-nums text-ink">
                       {Math.round(Number(item.gap) * 100)}%
                     </p>
                   </div>
-                  <div>
-                    <p className="font-mono text-[10px] uppercase tracking-widest text-ink-muted">
+                  <div className="text-left lg:text-right">
+                    <p className="font-mono text-[11px] uppercase tracking-widest text-ink-muted">
                       AI score
                     </p>
                     <p className="font-mono text-base font-semibold tabular-nums text-ink">
                       {formatScore(item.totalAiScore)} / {formatScore(item.maxMarks)}
                     </p>
                   </div>
-                  <span className="border border-ink px-3 py-1.5 text-xs font-medium text-ink">
+                  <span className="rounded-xs border border-ink/70 px-3 py-1.5 font-sans text-xs font-semibold text-ink">
                     Mark paper →
                   </span>
                 </div>

@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { StudentExamResponse, StudentQuestionResponse } from '../api/types';
+import { ButtonLink } from '../components/Button';
 import { ErrorBanner } from '../components/ErrorBanner';
-import { formatScore } from '../components/MarginScore';
+import { formatScore } from '../components/MarginMark';
 import { RuledSkeleton } from '../components/RuledSkeleton';
 
 export function StudentExamsPage() {
@@ -28,20 +28,17 @@ export function StudentExamsPage() {
   const activeExam = exams.find((e) => e.id === activeExamId) ?? null;
 
   return (
-    <div className="mx-auto max-w-6xl px-6 py-10">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-5">
+    <div className="mx-auto max-w-6xl px-6 py-8">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-6">
         <div>
           <p className="font-mono text-xs uppercase tracking-widest text-ink-muted">
             Student Workspace
           </p>
           <h1 className="mt-1 font-serif text-3xl font-semibold text-ink">Available Exams</h1>
         </div>
-        <Link
-          to="/student/submissions"
-          className="border border-rule px-4 py-2 text-sm font-medium text-ink transition-colors hover:border-ink"
-        >
+        <ButtonLink to="/student/submissions" variant="secondary">
           My Submissions
-        </Link>
+        </ButtonLink>
       </div>
 
       {examsQuery.error ? (
@@ -55,10 +52,9 @@ export function StudentExamsPage() {
           <RuledSkeleton lines={4} label="Loading exams" />
         </div>
       ) : exams.length === 0 ? (
-        <div className="mt-10 border border-rule bg-paper-dark/30 p-10 text-center">
-          <h2 className="font-serif text-2xl text-ink">No exams are open yet</h2>
-          <p className="mt-2 text-sm text-ink-muted">
-            When your instructor adds an exam and questions, they will appear here.
+        <div className="mt-8 rounded-xs border border-rule bg-paper-sheet p-12 text-center">
+          <p className="font-serif text-xl text-ink">
+            Wait for your instructor to post an exam here before answering questions.
           </p>
         </div>
       ) : (
@@ -67,7 +63,7 @@ export function StudentExamsPage() {
             <p className="font-mono text-[11px] uppercase tracking-widest text-ink-muted">
               Exams ({exams.length})
             </p>
-            <ul className="mt-3 divide-y divide-rule border-y border-rule">
+            <ul className="mt-4 divide-y divide-rule border-y border-rule">
               {exams.map((exam) => {
                 const selected = exam.id === activeExamId;
                 return (
@@ -75,9 +71,9 @@ export function StudentExamsPage() {
                     <button
                       type="button"
                       onClick={() => setSelectedExamId(exam.id)}
-                      className={`w-full px-3 py-3 text-left font-serif text-base transition-colors ${
+                      className={`w-full px-3 py-4 text-left font-serif text-base transition-colors duration-150 ease-out ${
                         selected
-                          ? 'bg-paper-dark font-semibold text-ink'
+                          ? 'bg-paper-dark/80 font-semibold text-ink'
                           : 'text-ink-muted hover:bg-paper-dark/40 hover:text-ink'
                       }`}
                     >
@@ -92,7 +88,7 @@ export function StudentExamsPage() {
           <div>
             {activeExam ? (
               <div>
-                <div className="border-b border-rule pb-3">
+                <div className="border-b border-rule pb-4">
                   <p className="font-mono text-[11px] uppercase tracking-widest text-ink-muted">
                     Questions in paper
                   </p>
@@ -113,33 +109,30 @@ export function StudentExamsPage() {
                   </div>
                 ) : questions.length === 0 ? (
                   <p className="mt-6 font-serif text-base italic text-ink-muted">
-                    This exam does not have questions yet.
+                    Select another exam on the left once questions have been added.
                   </p>
                 ) : (
                   <div className="mt-4 divide-y divide-rule border-b border-rule">
                     {questions.map((q, idx) => (
                       <div
                         key={q.id}
-                        className="flex flex-wrap items-center justify-between gap-4 py-5"
+                        className="flex flex-wrap items-center justify-between gap-4 py-6"
                       >
                         <div className="max-w-2xl">
-                          <div className="flex items-center gap-3">
-                            <span className="font-mono text-xs text-ink-muted">
+                          <div className="flex items-center gap-4">
+                            <span className="font-mono text-xs tabular-nums text-ink-muted">
                               Question {idx + 1}
                             </span>
                             <span className="font-mono text-xs tabular-nums text-ink-muted">
                               {formatScore(q.maxMarks)} marks
                             </span>
                           </div>
-                          <p className="mt-1.5 font-serif text-lg leading-snug text-ink">{q.text}</p>
+                          <p className="mt-2 font-serif text-lg leading-snug text-ink">{q.text}</p>
                         </div>
 
-                        <Link
-                          to={`/student/submit/${q.id}`}
-                          className="shrink-0 border border-ink bg-ink px-4 py-2 text-xs font-medium text-paper transition-colors hover:border-red-pen hover:bg-red-pen"
-                        >
+                        <ButtonLink to={`/student/submit/${q.id}`} variant="primary" size="sm">
                           Write answer →
-                        </Link>
+                        </ButtonLink>
                       </div>
                     ))}
                   </div>

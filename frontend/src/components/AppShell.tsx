@@ -1,6 +1,8 @@
 import React from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
+import { Button, ButtonLink } from './Button';
+import { Chip } from './Chip';
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuth();
@@ -13,17 +15,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
     [
-      'border-b-2 pb-1 text-sm font-medium transition-colors',
+      'border-b-2 pb-1 text-sm transition-colors duration-150 ease-out',
       isActive
-        ? 'border-red-pen text-ink'
-        : 'border-transparent text-ink-muted hover:text-ink',
+        ? 'border-red-pen font-semibold text-ink'
+        : 'border-transparent font-normal text-ink-muted hover:text-ink',
     ].join(' ');
 
   return (
     <div className="flex min-h-screen flex-col">
       <header className="border-b border-rule bg-paper/95 backdrop-blur-sm">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <div className="flex items-baseline gap-8">
+          <div className="flex flex-wrap items-baseline gap-6 sm:gap-8">
             <Link
               to={
                 user?.role === 'TEACHER'
@@ -32,7 +34,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     ? '/student/exams'
                     : '/login'
               }
-              className="flex items-baseline gap-2.5"
+              className="flex items-baseline gap-2"
             >
               <span className="font-serif text-xl font-semibold tracking-tight text-ink">
                 RubricAI
@@ -72,32 +74,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           {user ? (
-            <div className="flex items-center gap-4 text-sm">
+            <div className="flex flex-wrap items-center gap-4 text-sm">
               <div className="flex items-center gap-2">
                 <span className="font-mono text-xs text-ink-muted">{user.email}</span>
-                <span className="border border-rule bg-paper-dark px-2 py-0.5 font-mono text-[10px] uppercase tracking-widest text-ink">
-                  {user.role}
-                </span>
+                <Chip tone="neutral">{user.role}</Chip>
               </div>
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="border border-rule px-3 py-1 text-xs font-medium text-ink transition-colors hover:border-ink hover:bg-ink hover:text-paper"
-              >
+              <Button variant="secondary" size="sm" onClick={handleLogout}>
                 Sign out
-              </button>
+              </Button>
             </div>
           ) : (
             <div className="flex items-center gap-4 text-sm">
-              <Link to="/how-scoring-works" className="text-ink-muted hover:text-ink">
+              <Link
+                to="/how-scoring-works"
+                className="text-ink-muted transition-colors duration-150 ease-out hover:text-ink"
+              >
                 How scoring works
               </Link>
-              <Link
-                to="/login"
-                className="border border-ink px-3 py-1 text-xs font-medium text-ink hover:bg-ink hover:text-paper"
-              >
+              <ButtonLink to="/login" variant="secondary" size="sm">
                 Sign in
-              </Link>
+              </ButtonLink>
             </div>
           )}
         </div>
@@ -110,7 +106,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <span>
             RubricAI — AI proposes scores, independent signals verify them, teachers hold the final mark.
           </span>
-          <Link to="/how-scoring-works" className="underline decoration-rule underline-offset-4 hover:text-ink">
+          <Link
+            to="/how-scoring-works"
+            className="underline decoration-rule underline-offset-4 transition-colors duration-150 ease-out hover:text-ink"
+          >
             How hybrid scoring &amp; review thresholds work
           </Link>
         </div>

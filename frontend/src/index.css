@@ -3,46 +3,62 @@
 @tailwind utilities;
 
 @layer base {
-  html,
-  body {
-    background-color: #f6f1e7;
-    color: #1b1a17;
-    font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  :root {
+    --color-paper: #f6f1e7;
+    --color-paper-dark: #ede5d5;
+    --color-paper-sheet: #faf6ee;
+    --color-ink: #1b1a17;
+    --color-ink-muted: #59544b;
+    --color-rule: rgba(27, 26, 23, 0.15);
+    --color-red-pen: #b3261e;
+    --color-approved: #2f6b4f;
+    --color-ochre: #b7791f;
+    --color-ochre-ink: #8a5600;
   }
 
-  /* CSS-only subtle archival paper grain (no image files) */
+  html,
+  body {
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+    font-family: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+    overflow-x: hidden;
+  }
+
+  /* CSS-only subtle archival paper grain */
   body {
     background-image:
-      radial-gradient(rgba(27, 26, 23, 0.03) 1px, transparent 0),
-      linear-gradient(180deg, rgba(255, 255, 255, 0.25), rgba(237, 229, 213, 0.2));
+      radial-gradient(rgba(27, 26, 23, 0.028) 1px, transparent 0),
+      linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(237, 229, 213, 0.18));
     background-size: 24px 24px, 100% 100%;
   }
 
   *:focus-visible {
-    outline: 2px solid #b3261e;
+    outline: 2px solid var(--color-red-pen);
     outline-offset: 2px;
   }
 }
 
 .hairline {
-  border-color: rgba(27, 26, 23, 0.15);
+  border-color: var(--color-rule);
 }
 
 .ruled-paper {
-  background-color: #faf6ee;
+  background-color: var(--color-paper-sheet);
   background-image: repeating-linear-gradient(
     to bottom,
     transparent,
     transparent 31px,
-    rgba(27, 26, 23, 0.1) 31px,
-    rgba(27, 26, 23, 0.1) 32px
+    rgba(27, 26, 23, 0.11) 31px,
+    rgba(27, 26, 23, 0.11) 32px
   );
   line-height: 32px;
 }
 
 .answer-prose {
-  font-family: 'Newsreader', Georgia, serif;
+  font-family: 'Newsreader', Georgia, Cambria, serif;
+  font-size: 1.125rem;
   line-height: 1.7;
+  max-width: 68ch;
 }
 
 @keyframes highlighter-swipe {
@@ -63,13 +79,18 @@
   );
   background-repeat: no-repeat;
   background-size: 100% 100%;
-  border-bottom: 1.5px solid rgba(183, 121, 31, 0.7);
+  border-bottom: 1.5px solid rgba(138, 86, 0, 0.72);
   padding: 0 2px;
   border-radius: 2px;
-  animation: highlighter-swipe 420ms ease-out 1;
+  animation: highlighter-swipe 380ms ease-out 1;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
   .evidence-mark {
     animation: none;
   }

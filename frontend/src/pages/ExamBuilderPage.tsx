@@ -2,10 +2,18 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
-import type { CriterionResponse, TeacherExamResponse, TeacherQuestionResponse } from '../api/types';
+import type {
+  CriterionResponse,
+  TeacherExamResponse,
+  TeacherQuestionResponse,
+} from '../api/types';
+import { Button } from '../components/Button';
+import { Chip } from '../components/Chip';
 import { ErrorBanner } from '../components/ErrorBanner';
-import { formatScore } from '../components/MarginScore';
+import { formatScore } from '../components/MarginMark';
+import { RuledInput } from '../components/RuledInput';
 import { RuledSkeleton } from '../components/RuledSkeleton';
+import { RuledTextarea } from '../components/RuledTextarea';
 
 export function ExamBuilderPage() {
   const { examId } = useParams<{ examId: string }>();
@@ -63,11 +71,11 @@ export function ExamBuilderPage() {
       : null;
 
   return (
-    <div className="mx-auto max-w-6xl px-6 py-10">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-rule pb-5">
+    <div className="mx-auto max-w-6xl px-6 py-8">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-rule pb-6">
         <div>
           <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-ink-muted">
-            <Link to="/teacher/exams" className="underline hover:text-ink">
+            <Link to="/teacher/exams" className="underline underline-offset-4 hover:text-ink">
               Exams
             </Link>
             <span>/</span>
@@ -85,30 +93,27 @@ export function ExamBuilderPage() {
               <input
                 type="text"
                 required
+                aria-label="Exam title"
                 value={examTitleInput}
                 onChange={(e) => setExamTitleInput(e.target.value)}
-                className="min-w-[280px] border border-ink bg-paper px-3 py-1.5 font-serif text-2xl text-ink focus:outline-none"
+                className="min-w-[260px] rounded-xs border border-ink bg-paper-sheet px-3 py-1 font-serif text-2xl text-ink focus:outline-none"
               />
-              <button
-                type="submit"
-                disabled={updateExamMutation.isPending}
-                className="border border-ink bg-ink px-3 py-1.5 text-xs font-medium text-paper"
-              >
+              <Button type="submit" variant="secondary" size="sm" disabled={updateExamMutation.isPending}>
                 Save title
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
                 onClick={() => {
                   setEditingTitle(false);
                   setExamTitleInput(examQuery.data.title);
                 }}
-                className="border border-rule px-3 py-1.5 text-xs text-ink-muted hover:text-ink"
               >
                 Cancel
-              </button>
+              </Button>
             </form>
           ) : (
-            <div className="mt-1 flex flex-wrap items-baseline gap-3">
+            <div className="mt-2 flex flex-wrap items-baseline gap-4">
               <h1 className="font-serif text-3xl font-semibold text-ink">
                 {examQuery.data?.title || 'Loading exam…'}
               </h1>
@@ -116,7 +121,7 @@ export function ExamBuilderPage() {
                 <button
                   type="button"
                   onClick={() => setEditingTitle(true)}
-                  className="text-xs text-ink-muted underline hover:text-ink"
+                  className="text-xs text-ink-muted underline underline-offset-4 hover:text-ink"
                 >
                   Rename
                 </button>
@@ -125,24 +130,23 @@ export function ExamBuilderPage() {
           )}
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-4">
           {examQuery.data ? (
-            <span className="border border-rule bg-paper-dark px-3 py-1.5 font-mono text-xs text-ink-muted">
+            <Chip tone="neutral">
               {examQuery.data.submissionCount} submission
               {examQuery.data.submissionCount === 1 ? '' : 's'}
-            </span>
+            </Chip>
           ) : null}
-          <button
-            type="button"
+          <Button
+            variant="secondary"
             onClick={() => {
               setCreatingQuestion(true);
               setSelectedQuestionId(null);
               setPageError(null);
             }}
-            className="border border-ink bg-ink px-4 py-2 text-sm font-medium text-paper hover:border-red-pen hover:bg-red-pen"
           >
             Add question
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -162,13 +166,13 @@ export function ExamBuilderPage() {
       ) : (
         <div className="mt-8 grid gap-8 lg:grid-cols-[280px_1fr]">
           {/* Sidebar list of questions */}
-          <aside className="space-y-2 border-b border-rule pb-6 lg:border-b-0 lg:border-r lg:pb-0 lg:pr-6">
+          <aside className="space-y-4 border-b border-rule pb-6 lg:border-b-0 lg:border-r lg:pb-0 lg:pr-6">
             <p className="font-mono text-[11px] uppercase tracking-widest text-ink-muted">
               Questions ({questions.length})
             </p>
             {questions.length === 0 ? (
-              <p className="py-4 font-serif text-sm italic text-ink-muted">
-                No questions yet. Add the first prompt on the right.
+              <p className="py-4 font-serif text-base italic text-ink-muted">
+                Write your first prompt on the right to start the paper.
               </p>
             ) : (
               <ul className="divide-y divide-rule border-y border-rule">
@@ -183,14 +187,16 @@ export function ExamBuilderPage() {
                           setSelectedQuestionId(q.id);
                           setPageError(null);
                         }}
-                        className={`w-full px-3 py-3 text-left transition-colors ${
-                          active ? 'bg-paper-dark font-medium' : 'hover:bg-paper-dark/50'
+                        className={`w-full px-3 py-4 text-left transition-colors duration-150 ease-out ${
+                          active ? 'bg-paper-dark/80 font-semibold' : 'hover:bg-paper-dark/40'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-xs text-ink-muted">Q{idx + 1}</span>
+                          <span className="font-mono text-xs tabular-nums text-ink-muted">
+                            Q{idx + 1}
+                          </span>
                           <span
-                            className={`font-mono text-[11px] ${
+                            className={`font-mono text-xs tabular-nums ${
                               q.rubricComplete ? 'text-approved' : 'text-red-pen'
                             }`}
                           >
@@ -199,7 +205,7 @@ export function ExamBuilderPage() {
                         </div>
                         <p className="mt-1 line-clamp-2 text-sm text-ink">{q.text}</p>
                         {!q.rubricComplete ? (
-                          <p className="mt-1 font-mono text-[10px] uppercase tracking-wider text-red-pen">
+                          <p className="mt-2 font-mono text-[10px] uppercase tracking-wider text-red-pen">
                             Rubric incomplete
                           </p>
                         ) : null}
@@ -337,133 +343,94 @@ function QuestionForm({
         e.preventDefault();
         saveMutation.mutate();
       }}
-      className="space-y-5 border border-rule bg-paper-dark/25 p-6"
+      className="space-y-6 rounded-xs border border-rule bg-paper-sheet p-6"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-3">
         <h2 className="font-serif text-xl font-semibold text-ink">
           {mode === 'create' ? 'New Question' : 'Question & Model Answer'}
         </h2>
         {hasExamSubmissions && mode === 'edit' ? (
-          <span className="font-mono text-[11px] text-ochre">
-            Submissions exist — text and max marks are locked once submitted
-          </span>
+          <Chip tone="warning">Locked once submitted</Chip>
         ) : null}
       </div>
 
       {error ? <ErrorBanner error={error} onDismiss={() => setError(null)} /> : null}
       {savedNotice ? (
-        <p className="border border-approved/40 bg-approved/5 px-3 py-2 text-xs font-medium text-approved">
+        <p
+          role="status"
+          className="rounded-xs border border-approved/40 bg-approved/10 px-4 py-2 text-xs font-semibold text-approved"
+        >
           Question saved.
         </p>
       ) : null}
 
-      <div className="grid gap-5 sm:grid-cols-[1fr_140px]">
-        <div>
-          <label
-            htmlFor="question-text"
-            className="block text-xs font-medium uppercase tracking-wider text-ink-muted"
-          >
-            Question prompt
-          </label>
-          <textarea
-            id="question-text"
-            required
-            rows={3}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder="Explain virtual memory paging and how the TLB reduces effective memory access time."
-            className="mt-1.5 w-full border border-rule bg-paper px-3 py-2 text-sm text-ink focus:border-ink focus:outline-none"
-          />
-        </div>
+      <div className="grid gap-6 sm:grid-cols-[1fr_144px]">
+        <RuledTextarea
+          id="question-text"
+          label="Question prompt"
+          required
+          rows={3}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="Explain virtual memory paging and how the TLB reduces effective memory access time."
+        />
 
-        <div>
-          <label
-            htmlFor="question-max-marks"
-            className="block text-xs font-medium uppercase tracking-wider text-ink-muted"
-          >
-            Max marks
-          </label>
-          <input
-            id="question-max-marks"
-            type="number"
-            required
-            step="0.5"
-            min="0.5"
-            value={maxMarks}
-            onChange={(e) => setMaxMarks(e.target.value)}
-            className="mt-1.5 w-full border border-rule bg-paper px-3 py-2 font-mono text-sm tabular-nums text-ink focus:border-ink focus:outline-none"
-          />
-        </div>
+        <RuledInput
+          id="question-max-marks"
+          label="Max marks"
+          type="number"
+          required
+          step="0.5"
+          min="0.5"
+          value={maxMarks}
+          onChange={(e) => setMaxMarks(e.target.value)}
+          className="font-mono tabular-nums"
+        />
       </div>
 
       {/* Teacher-only block */}
-      <div className="space-y-4 border border-rule bg-paper p-4">
-        <div className="flex items-center justify-between gap-2">
+      <div className="space-y-4 rounded-xs border border-rule bg-paper p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-mono text-[11px] uppercase tracking-widest text-ink">
             Reference Grading Material
           </span>
-          <span className="border border-rule bg-paper-dark px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-ink-muted">
-            Hidden from students
-          </span>
+          <Chip tone="neutral">Hidden from students</Chip>
         </div>
 
-        <div>
-          <label
-            htmlFor="question-model-answer"
-            className="block text-xs font-medium uppercase tracking-wider text-ink-muted"
-          >
-            Model answer (used for semantic similarity)
-          </label>
-          <textarea
-            id="question-model-answer"
-            required
-            rows={4}
-            value={modelAnswer}
-            onChange={(e) => setModelAnswer(e.target.value)}
-            placeholder="Ideal reference answer..."
-            className="mt-1.5 w-full border border-rule bg-paper px-3 py-2 text-sm text-ink focus:border-ink focus:outline-none"
-          />
-        </div>
+        <RuledTextarea
+          id="question-model-answer"
+          label="Model answer (semantic similarity reference)"
+          required
+          rows={4}
+          value={modelAnswer}
+          onChange={(e) => setModelAnswer(e.target.value)}
+          placeholder="Ideal reference answer..."
+        />
 
-        <div>
-          <label
-            htmlFor="question-keywords"
-            className="block text-xs font-medium uppercase tracking-wider text-ink-muted"
-          >
-            Expected keywords (comma-separated, optional)
-          </label>
-          <input
-            id="question-keywords"
-            type="text"
-            value={keywordsText}
-            onChange={(e) => setKeywordsText(e.target.value)}
-            placeholder="page table, TLB, page fault, hit ratio"
-            className="mt-1.5 w-full border border-rule bg-paper px-3 py-2 font-mono text-xs text-ink focus:border-ink focus:outline-none"
-          />
-        </div>
+        <RuledInput
+          id="question-keywords"
+          label="Expected keywords (comma-separated, optional)"
+          type="text"
+          value={keywordsText}
+          onChange={(e) => setKeywordsText(e.target.value)}
+          placeholder="page table, TLB, page fault, hit ratio"
+          className="font-mono text-xs"
+        />
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+      <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
         <div className="flex items-center gap-3">
-          <button
-            type="submit"
-            disabled={saveMutation.isPending}
-            className="border border-ink bg-ink px-4 py-2 text-sm font-medium text-paper hover:bg-red-pen hover:border-red-pen disabled:opacity-60"
-          >
+          <Button type="submit" variant="primary" disabled={saveMutation.isPending}>
             {saveMutation.isPending
               ? 'Saving…'
               : mode === 'create'
                 ? 'Create question'
                 : 'Save question'}
-          </button>
+          </Button>
           {onCancel ? (
-            <button
-              type="button"
-              onClick={onCancel}
-              className="border border-rule px-4 py-2 text-sm text-ink-muted hover:text-ink"
-            >
+            <Button variant="secondary" onClick={onCancel}>
               Cancel
-            </button>
+            </Button>
           ) : null}
         </div>
 
@@ -476,7 +443,7 @@ function QuestionForm({
                 deleteMutation.mutate();
               }
             }}
-            className="text-xs text-ink-muted underline hover:text-red-pen"
+            className="text-xs text-ink-muted underline underline-offset-4 hover:text-red-pen"
           >
             Delete question
           </button>
@@ -545,18 +512,18 @@ function RubricCriteriaEditor({ question }: { question: TeacherQuestionResponse 
   });
 
   return (
-    <section className="border border-rule bg-paper p-6">
+    <section className="rounded-xs border border-rule bg-paper-sheet p-6">
       <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-rule pb-3">
         <div>
           <h3 className="font-serif text-xl font-semibold text-ink">Rubric Criteria</h3>
-          <p className="mt-0.5 text-xs text-ink-muted">
+          <p className="mt-1 text-xs text-ink-muted">
             Criteria totals must equal the question&apos;s max marks before students can submit.
           </p>
         </div>
 
         <div
-          className={`font-mono text-sm tabular-nums ${
-            mismatch ? 'font-semibold text-red-pen' : 'font-semibold text-approved'
+          className={`font-mono text-sm font-semibold tabular-nums ${
+            mismatch ? 'text-red-pen' : 'text-approved'
           }`}
         >
           Total: {formatScore(runningTotal)} / {formatScore(question.maxMarks)}
@@ -566,7 +533,7 @@ function RubricCriteriaEditor({ question }: { question: TeacherQuestionResponse 
       {mismatch ? (
         <div
           role="status"
-          className="mt-4 border border-red-pen/40 bg-red-pen/5 px-3.5 py-2 text-xs text-red-pen"
+          className="mt-4 rounded-xs border border-red-pen/40 bg-red-pen/5 px-4 py-2 text-xs font-semibold text-red-pen"
         >
           {delta < 0
             ? `${formatScore(Math.abs(delta))} marks remaining to reach ${formatScore(question.maxMarks)}.`
@@ -587,8 +554,8 @@ function RubricCriteriaEditor({ question }: { question: TeacherQuestionResponse 
       ) : (
         <div className="mt-4 divide-y divide-rule border-y border-rule">
           {criteria.length === 0 ? (
-            <p className="py-4 font-serif text-sm italic text-ink-muted">
-              No rubric criteria yet. Add criteria below.
+            <p className="py-4 font-serif text-base italic text-ink-muted">
+              Add your first criterion below to complete the rubric.
             </p>
           ) : (
             criteria.map((c, idx) => (
@@ -613,50 +580,35 @@ function RubricCriteriaEditor({ question }: { question: TeacherQuestionResponse 
           e.preventDefault();
           if (newDescription.trim()) addMutation.mutate();
         }}
-        className="mt-5 flex flex-wrap items-end gap-3"
+        className="mt-6 flex flex-wrap items-end gap-4"
       >
         <div className="min-w-[240px] flex-1">
-          <label
-            htmlFor="new-criterion-desc"
-            className="block text-xs font-medium uppercase tracking-wider text-ink-muted"
-          >
-            New criterion
-          </label>
-          <input
+          <RuledInput
             id="new-criterion-desc"
+            label="New criterion"
             type="text"
             required
             value={newDescription}
             onChange={(e) => setNewDescription(e.target.value)}
             placeholder="e.g. Explains TLB hit/miss effect on memory access latency"
-            className="mt-1 w-full border border-rule bg-paper px-3 py-2 text-sm text-ink focus:border-ink focus:outline-none"
           />
         </div>
         <div className="w-28">
-          <label
-            htmlFor="new-criterion-marks"
-            className="block text-xs font-medium uppercase tracking-wider text-ink-muted"
-          >
-            Marks
-          </label>
-          <input
+          <RuledInput
             id="new-criterion-marks"
+            label="Marks"
             type="number"
             required
             step="0.5"
             min="0.5"
             value={newMarks}
             onChange={(e) => setNewMarks(e.target.value)}
-            className="mt-1 w-full border border-rule bg-paper px-3 py-2 font-mono text-sm tabular-nums text-ink focus:border-ink focus:outline-none"
+            className="font-mono tabular-nums"
           />
         </div>
-        <button
-          type="submit"
-          disabled={addMutation.isPending}
-          className="border border-ink px-4 py-2 text-sm font-medium text-ink hover:bg-ink hover:text-paper disabled:opacity-60"
-        >
+        <Button type="submit" variant="secondary" disabled={addMutation.isPending}>
           {addMutation.isPending ? 'Adding…' : 'Add criterion'}
-        </button>
+        </Button>
       </form>
     </section>
   );
@@ -688,16 +640,16 @@ function CriterionRow({
     Math.abs(Number.parseFloat(maxMarks) - Number(criterion.maxMarks)) > 0.001;
 
   return (
-    <div className="flex flex-wrap items-center gap-3 py-3">
-      <span className="w-7 font-mono text-xs text-ink-muted">{index + 1}.</span>
+    <div className="flex flex-wrap items-center gap-4 py-3">
+      <span className="w-6 font-mono text-xs tabular-nums text-ink-muted">{index + 1}.</span>
       <input
         type="text"
         aria-label={`Criterion ${index + 1} description`}
         value={description}
         onChange={(e) => setDescription(e.target.value)}
-        className="min-w-[220px] flex-1 border border-transparent bg-transparent px-2 py-1 text-sm text-ink focus:border-rule focus:bg-paper focus:outline-none"
+        className="min-w-[200px] flex-1 rounded-xs border border-transparent bg-transparent px-2 py-1 text-sm text-ink transition-colors duration-150 ease-out focus:border-rule focus:bg-paper focus:outline-none"
       />
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-2">
         <input
           type="number"
           step="0.5"
@@ -705,25 +657,25 @@ function CriterionRow({
           aria-label={`Criterion ${index + 1} marks`}
           value={maxMarks}
           onChange={(e) => setMaxMarks(e.target.value)}
-          className="w-20 border border-rule bg-paper px-2 py-1 text-right font-mono text-sm tabular-nums text-ink focus:border-ink focus:outline-none"
+          className="w-20 rounded-xs border border-rule bg-paper px-2 py-1 text-right font-mono text-sm tabular-nums text-ink focus:border-ink focus:outline-none"
         />
         <span className="font-mono text-xs text-ink-muted">pts</span>
       </div>
       {dirty ? (
-        <button
-          type="button"
+        <Button
+          variant="secondary"
+          size="sm"
           disabled={busy || !description.trim()}
           onClick={() => onSave(description.trim(), Number.parseFloat(maxMarks))}
-          className="border border-ink bg-ink px-2.5 py-1 text-xs font-medium text-paper"
         >
           Save
-        </button>
+        </Button>
       ) : null}
       <button
         type="button"
         disabled={busy}
         onClick={onDelete}
-        className="text-xs text-ink-muted underline hover:text-red-pen disabled:opacity-40"
+        className="text-xs text-ink-muted underline underline-offset-4 hover:text-red-pen disabled:opacity-40"
       >
         Remove
       </button>

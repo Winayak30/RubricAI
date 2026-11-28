@@ -3,9 +3,12 @@ import { Link, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { StudentQuestionResponse, SubmissionResponse, SubmissionStatus } from '../api/types';
+import { Button, ButtonLink } from '../components/Button';
+import { Chip } from '../components/Chip';
 import { ErrorBanner } from '../components/ErrorBanner';
-import { formatScore } from '../components/MarginScore';
+import { formatScore } from '../components/MarginMark';
 import { RuledSkeleton } from '../components/RuledSkeleton';
+import { RuledTextarea } from '../components/RuledTextarea';
 
 function generateIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -48,7 +51,6 @@ export function StudentSubmitPage() {
 
   const wordCount = useMemo(() => countWords(answerText), [answerText]);
 
-  // Exponential backoff polling after 202 Accepted until terminal DONE or FAILED
   useEffect(() => {
     if (!submissionId) return;
 
@@ -137,10 +139,10 @@ export function StudentSubmitPage() {
           : -1;
 
   return (
-    <div className="mx-auto max-w-4xl px-6 py-10">
+    <div className="mx-auto max-w-4xl px-6 py-8">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-rule pb-4">
         <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-ink-muted">
-          <Link to="/student/exams" className="underline hover:text-ink">
+          <Link to="/student/exams" className="underline underline-offset-4 hover:text-ink">
             Exams
           </Link>
           <span>/</span>
@@ -148,7 +150,7 @@ export function StudentSubmitPage() {
         </div>
         <Link
           to="/student/submissions"
-          className="text-xs font-medium text-ink-muted underline hover:text-ink"
+          className="text-xs font-semibold text-ink-muted underline underline-offset-4 hover:text-ink"
         >
           My Submissions
         </Link>
@@ -167,16 +169,14 @@ export function StudentSubmitPage() {
       ) : questionQuery.data ? (
         <div className="mt-6 space-y-6">
           {/* Question Prompt */}
-          <div className="border-b border-rule pb-5">
+          <div className="border-b border-rule pb-6">
             <div className="flex items-center justify-between gap-4">
               <span className="font-mono text-xs uppercase tracking-widest text-ink-muted">
                 Prompt
               </span>
-              <span className="border border-rule bg-paper-dark px-2.5 py-0.5 font-mono text-xs tabular-nums text-ink">
-                Max {formatScore(questionQuery.data.maxMarks)} marks
-              </span>
+              <Chip tone="neutral">Max {formatScore(questionQuery.data.maxMarks)} marks</Chip>
             </div>
-            <h1 className="mt-3 font-serif text-2xl font-medium leading-snug text-ink">
+            <h1 className="mt-3 max-w-[68ch] font-serif text-2xl font-semibold leading-snug text-ink">
               {questionQuery.data.text}
             </h1>
           </div>
@@ -187,47 +187,39 @@ export function StudentSubmitPage() {
 
           {!submissionId ? (
             <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <div className="flex items-center justify-between">
-                  <label
-                    htmlFor="student-answer-textarea"
-                    className="font-mono text-xs uppercase tracking-widest text-ink-muted"
-                  >
-                    Your Answer
-                  </label>
+              <RuledTextarea
+                id="student-answer-textarea"
+                label="Your Answer"
+                ruled
+                required
+                maxLength={20000}
+                rows={11}
+                value={answerText}
+                onChange={(e) => handleAnswerChange(e.target.value)}
+                placeholder="Write your response clearly using technical reasoning and concrete examples..."
+                rightMeta={
                   <span className="font-mono text-xs tabular-nums text-ink-muted">
-                    {wordCount} {wordCount === 1 ? 'word' : 'words'} · {answerText.length} / 20000 chars
+                    {wordCount} {wordCount === 1 ? 'word' : 'words'} · {answerText.length} / 20000
                   </span>
-                </div>
-
-                <textarea
-                  id="student-answer-textarea"
-                  required
-                  maxLength={20000}
-                  rows={11}
-                  value={answerText}
-                  onChange={(e) => handleAnswerChange(e.target.value)}
-                  placeholder="Write your full response clearly using technical reasoning and examples..."
-                  className="ruled-paper mt-2 w-full border border-rule bg-paper px-5 py-3 font-serif text-[17px] leading-[2rem] text-ink placeholder:text-ink-muted/60 focus:border-ink focus:outline-none"
-                />
-              </div>
+                }
+              />
 
               <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
-                <p className="font-mono text-[11px] text-ink-muted">
+                <p className="font-mono text-xs text-ink-muted">
                   Idempotency key: {idempotencyKey.slice(0, 8)}…
                 </p>
-                <button
+                <Button
                   type="submit"
+                  variant="primary"
                   disabled={submitting || !answerText.trim()}
-                  className="border border-ink bg-ink px-6 py-2.5 text-sm font-medium text-paper transition-colors hover:border-red-pen hover:bg-red-pen disabled:opacity-60"
                 >
-                  {submitting ? 'Submitting paper…' : 'Submit answer for evaluation'}
-                </button>
+                  {submitting ? 'Submitting…' : 'Submit answer'}
+                </Button>
               </div>
             </form>
           ) : (
-            <div className="space-y-6 border border-rule bg-paper-dark/30 p-6">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-6 rounded-xs border border-rule bg-paper-sheet p-6">
+              <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <p className="font-mono text-xs uppercase tracking-widest text-ink-muted">
                     Submission Status
@@ -235,12 +227,9 @@ export function StudentSubmitPage() {
                   <p className="mt-1 font-mono text-xs text-ink-muted">ID: {submissionId}</p>
                 </div>
                 {currentStatus === 'DONE' ? (
-                  <Link
-                    to={`/student/submissions/${submissionId}`}
-                    className="border border-ink bg-ink px-4 py-2 text-xs font-medium text-paper hover:border-red-pen hover:bg-red-pen"
-                  >
+                  <ButtonLink to={`/student/submissions/${submissionId}`} variant="primary" size="sm">
                     Open marked paper →
-                  </Link>
+                  </ButtonLink>
                 ) : null}
               </div>
 
@@ -249,23 +238,23 @@ export function StudentSubmitPage() {
               {currentStatus === 'FAILED' ? (
                 <div
                   role="alert"
-                  className="border border-red-pen/50 bg-red-pen/5 px-4 py-3 text-sm text-red-pen"
+                  className="rounded-xs border border-red-pen/50 bg-red-pen/5 px-4 py-3 text-sm text-red-pen"
                 >
-                  <p className="font-medium">Evaluation failed</p>
+                  <p className="font-semibold">Evaluation failed</p>
                   <p className="mt-1 text-ink">
-                    This submission could not be evaluated automatically after retries. You may
-                    review your answer or submit again.
+                    This submission could not be evaluated automatically after retries. Review your
+                    answer and submit again or contact your instructor.
                   </p>
                 </div>
               ) : (
-                <ol className="grid gap-4 border-t border-rule pt-5 sm:grid-cols-3">
+                <ol className="grid gap-4 border-t border-rule pt-6 sm:grid-cols-3">
                   {STEPS.map((step, idx) => {
                     const reached = activeStepIndex >= idx;
                     const isCurrent = activeStepIndex === idx && currentStatus !== 'DONE';
                     return (
                       <li
                         key={step.key}
-                        className={`border-t-2 pt-3 ${
+                        className={`border-t-2 pt-3 transition-colors duration-200 ease-out ${
                           reached
                             ? currentStatus === 'DONE' && idx === 2
                               ? 'border-approved'
@@ -273,15 +262,15 @@ export function StudentSubmitPage() {
                             : 'border-rule'
                         }`}
                       >
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2">
                           <span
-                            className={`text-sm font-medium ${
+                            className={`text-sm font-semibold ${
                               reached ? 'text-ink' : 'text-ink-muted'
                             }`}
                           >
                             {step.label}
                           </span>
-                          <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+                          <span className="font-mono text-[11px] uppercase tracking-wider text-ochre-ink">
                             {isCurrent ? 'In progress' : reached ? 'Done' : 'Waiting'}
                           </span>
                         </div>
@@ -295,18 +284,17 @@ export function StudentSubmitPage() {
               {currentStatus === 'DONE' && polledSubmission?.evaluation ? (
                 <div className="border-t border-rule pt-4">
                   {polledSubmission.evaluation.status === 'NEEDS_REVIEW' ? (
-                    <p className="font-serif text-base text-ochre">
-                      Your answer is awaiting teacher review. Scores will be visible once your
-                      instructor completes verification.
+                    <p className="font-serif text-base text-ochre-ink">
+                      Your answer is awaiting teacher review; marks will appear once verified.
                     </p>
                   ) : (
                     <p className="font-serif text-base text-approved">
                       Evaluation complete — score{' '}
-                      <span className="font-mono font-semibold text-red-pen">
+                      <span className="font-mono font-semibold tabular-nums text-red-pen">
                         {formatScore(polledSubmission.evaluation.totalFinalScore ?? 0)} /{' '}
                         {formatScore(polledSubmission.evaluation.maxMarks ?? 0)}
                       </span>
-                      . Open the marked paper to inspect criterion feedback and evidence highlights.
+                      .
                     </p>
                   )}
                 </div>

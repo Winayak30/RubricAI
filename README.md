@@ -2,14 +2,14 @@
 
 Teachers define exams with per-question rubrics. Students submit descriptive answers, and the system evaluates them against the rubric. See [`spec.md`](spec.md) for the full v2 specification and [`PLAN.md`](PLAN.md) for the implementation plan.
 
-## What exists today (ST-0 scaffold, ST-1 auth, ST-2 LLM, ST-3 exam management, ST-4 submissions & publishing, ST-5 stream worker, ST-6 evaluation pipeline)
+## What exists today (ST-0 scaffold, ST-1 auth, ST-2 LLM, ST-3 exam management, ST-4 submissions & publishing, ST-5 stream worker, ST-6 evaluation pipeline, ST-7 review & demo seed)
 
 - Spring Boot 3.5 backend skeleton in [`backend/`](backend) (Java 21, Maven wrapper included), organised by feature package.
 - Flyway migrations V1 (users, exams, questions, criteria, pgvector), V2 (`submissions` table with idempotency constraint and `published_at`), and V3 (`evaluations`, `criterion_scores`, `evaluation_audit`). Hibernate runs with `ddl-auto=validate`.
 - One error format (`ApiError`) for every failing request, a request trace id (`X-Trace-Id` header, in logs and in error bodies), and a `PageResponse` envelope for lists.
 - Startup-validated configuration for JWT, CORS, rate limits, streams, worker, reconciler, injection patterns, and scoring/LLM properties.
 - `GET /actuator/health` (public).
-- Authentication: `POST /api/auth/register` and `POST /api/auth/login`. Passwords are hashed with BCrypt, login returns a signed JWT (HS256) with its expiry and role. Roles are `TEACHER` and `STUDENT`.
+- Authentication: `POST /api/auth/register`, `POST /api/auth/login`, and `GET /api/auth/me` (`{id, email, role}`). Passwords are hashed with BCrypt, login returns a signed JWT (HS256) with its expiry and role. Roles are `TEACHER` and `STUDENT`.
 - Login is rate limited to 5 attempts per minute per client IP and email.
 - LLM access behind `LlmClient` and `EmbeddingClient` interfaces with deterministic mocks (`mock` profile) and OpenAI-compatible client.
 - Exam, question and rubric-criterion management:
@@ -33,6 +33,11 @@ Teachers define exams with per-question rubrics. Students submit descriptive ans
   - `InjectionDetector` (configurable NFKC/regex heuristics) and `PromptBuilder` (per-request random-nonce delimiters labelling student answers as untrusted data).
   - `LlmResponseValidator` enforces strict JSON schema, rubric criterion coverage, and 0.5-step range checks with 1 repair retry, plus soft verbatim-quote evidence verification.
   - `HybridScorer` and `ConfidenceCalculator`: `total_ai_score` is the exact sum of criterion scores; embedding cosine similarity and keyword coverage validate it via `signal_ratio`, `gap`, and `confidence`, routing low-confidence, high-gap, or injection-flagged answers to `NEEDS_REVIEW`.
+- Teacher Review, Override, Audit & Demo Seed (ST-7):
+  - `GET /api/reviews` (paginated `NEEDS_REVIEW` queue for caller's exams, ordered lowest confidence first, with reason flags) and `GET /api/evaluations/{id}` (full detail including model answer, signals, criteria, and audit history).
+  - `PUT /api/evaluations/{id}/override`: optimistic-locked (`@Version` -> 409) criterion override (`OVERRIDE`) or confirm-as-is (`CONFIRM`), recomputing `total_final_score` server-side while keeping `ai_score` immutable and writing `evaluation_audit` rows.
+  - Full endpoint contract documented in [`API.md`](API.md).
+  - Optional `DemoDataLoader` (`mock` profile + `DEMO_SEED=true` / `rubricai.demo.seed=true`) seeding an Operating Systems exam and 8 evaluated submissions.
 - `docker-compose.yml` with PostgreSQL 16 + pgvector and Redis 7.
 - Unit and Testcontainers integration tests covering auth, exams, submissions, idempotency, concurrency, rate limits, publisher gap & reconciliation, submission guards, stream worker/retry/DLQ, injection defense, validation, and hybrid scoring.
 
@@ -202,6 +207,14 @@ cd backend
 
 All settings come from environment variables. See [`.env.example`](.env.example) for the full list with placeholders. No secrets are stored in the repository.
 
+## Demo Data Seed (`mock` profile)
+
+Start the backend with `--spring.profiles.active=mock` and `--rubricai.demo.seed=true` (or `DEMO_SEED=true`) to idempotently seed `"Operating Systems: Mid-Term"` (3 questions, 10 criteria, 8 evaluated submissions):
+
+- **Teacher:** `teacher@rubricai.demo` / `DemoPassword123!`
+- **Student 1:** `student1@rubricai.demo` / `DemoPassword123!`
+- **Student 2:** `student2@rubricai.demo` / `DemoPassword123!`
+
 ## Future Scope
 
-Everything in [`PLAN.md`](PLAN.md) beyond ST-6 is not built yet: the teacher review queue and override audit API, exam analytics, observability (Prometheus/Grafana), the React frontend, and the backend service in Docker Compose.
+Everything in [`PLAN.md`](PLAN.md) beyond ST-7 is not built yet: exam analytics, observability (Prometheus/Grafana), the React frontend, and the backend service in Docker Compose.

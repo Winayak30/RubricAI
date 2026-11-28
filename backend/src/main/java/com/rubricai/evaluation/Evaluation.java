@@ -171,6 +171,19 @@ public class Evaluation {
         return updatedAt;
     }
 
+    /** Updates teacher-reviewed final score and review state without ever modifying {@code totalAiScore}. */
+    public void applyReview(BigDecimal totalFinalScore,
+                            UUID teacherId,
+                            Instant reviewedAt,
+                            String reviewComment) {
+        this.totalFinalScore = totalFinalScore;
+        this.status = EvaluationStatus.REVIEWED;
+        this.reviewedBy = teacherId;
+        this.reviewedAt = reviewedAt;
+        this.reviewComment = reviewComment;
+        this.updatedAt = reviewedAt;
+    }
+
     @Override
     public String toString() {
         return "Evaluation{id=" + id + ", submissionId=" + submissionId + ", status=" + status + "}";

@@ -1,15 +1,18 @@
 package com.rubricai.auth.service;
 
+import com.rubricai.auth.dto.CurrentUserResponse;
 import com.rubricai.auth.dto.LoginRequest;
 import com.rubricai.auth.dto.LoginResponse;
 import com.rubricai.auth.dto.RegisterRequest;
 import com.rubricai.auth.dto.RegisterResponse;
+import com.rubricai.auth.security.AuthenticatedUser;
 import com.rubricai.auth.security.IssuedToken;
 import com.rubricai.auth.security.JwtService;
 import com.rubricai.auth.user.User;
 import com.rubricai.auth.user.UserRepository;
 import com.rubricai.common.config.RateLimitProperties;
 import com.rubricai.common.error.ConflictException;
+import com.rubricai.common.error.NotFoundException;
 import com.rubricai.common.ratelimit.RateLimitExceededException;
 import com.rubricai.common.ratelimit.RateLimitResult;
 import com.rubricai.common.ratelimit.RedisRateLimiter;
@@ -95,6 +98,13 @@ public class AuthService {
 
         IssuedToken token = jwtService.issue(user.get().getId(), user.get().getRole());
         return new LoginResponse(token.token(), "Bearer", token.expiresAt(), user.get().getRole());
+    }
+
+    @Transactional(readOnly = true)
+    public CurrentUserResponse currentUser(AuthenticatedUser caller) {
+        User user = users.findById(caller.id())
+                .orElseThrow(() -> new NotFoundException("User not found"));
+        return new CurrentUserResponse(user.getId(), user.getEmail(), user.getRole());
     }
 
     /**

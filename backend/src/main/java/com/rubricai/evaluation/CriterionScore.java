@@ -83,6 +83,11 @@ public class CriterionScore {
         return evidence;
     }
 
+    /** Updates teacher-overridden {@code finalScore} without ever modifying {@code aiScore}. */
+    public void overrideFinalScore(BigDecimal finalScore) {
+        this.finalScore = finalScore;
+    }
+
     @Override
     public String toString() {
         return "CriterionScore{id=" + id + ", evaluationId=" + evaluationId + ", criterionId=" + criterionId + "}";

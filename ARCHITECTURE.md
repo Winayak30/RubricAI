@@ -2,15 +2,15 @@
 
 This document records the flow, the design decisions and the reasons for them. It is updated after every feature. See [`PLAN.md`](PLAN.md) for the full plan and [`spec.md`](spec.md) for the specification.
 
-Status: ST-0 (scaffold and infrastructure), ST-1 (authentication and security), ST-2 (LLM abstraction and mocks), ST-3 (exam, question and rubric management, completed), ST-4 (submission API and job publishing, completed), ST-5 (stream worker, retry and DLQ, completed), and ST-6 (evaluation pipeline and hybrid scoring, awaiting approval). Sections marked *planned* describe agreed design that is not built yet.
+Status: ST-0 (scaffold and infrastructure), ST-1 (authentication and security), ST-2 (LLM abstraction and mocks), ST-3 (exam, question and rubric management, completed), ST-4 (submission API and job publishing, completed), ST-5 (stream worker, retry and DLQ, completed), ST-6 (evaluation pipeline and hybrid scoring, completed), and ST-7 (review queue, override, audit, and demo seed, awaiting approval). Sections marked *planned* describe agreed design that is not built yet.
 
 ## 1. System overview
 
 A modular monolith. One Spring Boot application will serve the REST API and run the evaluation worker. PostgreSQL 16 (with pgvector) is the system of record. Redis 7 carries the job stream and rate limiting.
 
-**Built now:** the application skeleton, the Flyway-managed schema (`V1`–`V3` covering users, exams, questions, rubric criteria, submissions, evaluations, criterion scores, and evaluation audit), the shared error/trace/pagination plumbing, validated configuration, the local infrastructure (Docker Compose), authentication (register, login, JWT, role-based access, login rate limiting), LLM and embedding clients behind interfaces (deterministic mocks and OpenAI-compatible client), exam/question/rubric-criterion management with ownership, student-safe views, embedding on save, submission API with idempotency and rate limiting, after-commit Redis stream publishing, pending submission reconciler, real database question submission guard, the Redis Streams worker (`StreamInitializer`, `EvalStreamConsumer`, `EvalRetryReclaimer`, `DlqPublisher`, `BackoffCalculator`), and the full ST-6 evaluation pipeline (`InjectionDetector`, `PromptBuilder`, `LlmResponseValidator`, `HybridScorer`, `ConfidenceCalculator`, `KeywordMatcher`, `CosineSimilarity`, `EvaluationService`, `EvaluationPersistenceService`, and student-safe `EvaluationSummaryLookup`).
+**Built now:** the application skeleton, the Flyway-managed schema (`V1`–`V3` covering users, exams, questions, rubric criteria, submissions, evaluations, criterion scores, and evaluation audit), the shared error/trace/pagination plumbing, validated configuration, the local infrastructure (Docker Compose), authentication (register, login, `/api/auth/me`, JWT, role-based access, login rate limiting), LLM and embedding clients behind interfaces (deterministic mocks and OpenAI-compatible client), exam/question/rubric-criterion management with ownership, student-safe views, embedding on save, submission API with idempotency and rate limiting, after-commit Redis stream publishing, pending submission reconciler, real database question submission guard, the Redis Streams worker (`StreamInitializer`, `EvalStreamConsumer`, `EvalRetryReclaimer`, `DlqPublisher`, `BackoffCalculator`), the ST-6 evaluation pipeline (`InjectionDetector`, `PromptBuilder`, `LlmResponseValidator`, `HybridScorer`, `ConfidenceCalculator`, `KeywordMatcher`, `CosineSimilarity`, `EvaluationService`, `EvaluationPersistenceService`, `EvaluationSummaryLookup`), the ST-7 teacher review queue, evaluation detail, override/confirm with optimistic locking and append-only audit trail, and the `mock`-profile `DemoDataLoader`.
 
-**Planned:** review and override (ST-7), analytics (ST-8), observability (ST-9), frontend (ST-10).
+**Planned:** analytics (ST-8), observability (ST-9), frontend (ST-10).
 
 ## 2. Package layout
 
@@ -28,11 +28,13 @@ Package by feature under `com.rubricai`. Dependencies run controller -> service 
 | `exam` | `ExamAccess` (ownership lookups), `QuestionSubmissionGuard`, `Marks` | built |
 | `exam.exam`, `exam.question`, `exam.rubric` | Entities, repositories, services, controllers and DTOs for exams, questions (plus `Keywords`) and criteria (plus `RubricService`) | built |
 | `submission`, `submission.dto`, `submission.publish` | `Submission`, `SubmissionRepository`, `SubmissionService`, `SubmissionStatusService`, `SubmissionWorkItem`, `SubmissionEvaluationLookup`, `SubmissionEvaluationView`, `SubmissionController`, `DatabaseQuestionSubmissionGuard`, `EvalJobPublisher`, `SubmissionPublisherService`, `PendingSubmissionReconciler` | built |
-| `evaluation` | `Evaluation`, `CriterionScore`, `EvaluationStatus`, `EvaluationRepository`, `CriterionScoreRepository`, `EvaluationSummaryLookup` | built |
+| `evaluation` | `Evaluation`, `CriterionScore`, `EvaluationAudit`, `AuditAction`, `EvaluationStatus`, `EvaluationRepository`, `CriterionScoreRepository`, `EvaluationAuditRepository`, `EvaluationSummaryLookup` | built |
 | `evaluation.worker` | `StreamInitializer`, `EvalStreamConsumer`, `EvalJobHandler`, `EvalRetryReclaimer`, `DlqPublisher`, `BackoffCalculator` | built |
 | `evaluation.pipeline` | `EvaluationProcessor`, `EvaluationService`, `EvaluationPersistenceService`, `InjectionDetector`, `PromptBuilder`, `LlmResponseValidator` | built |
 | `evaluation.scoring` | `HybridScorer`, `ConfidenceCalculator`, `KeywordMatcher`, `CosineSimilarity` | built |
-| `evaluation.review`, `evaluation.analytics` | Review/override, analytics | placeholder |
+| `evaluation.review` | `ReviewController`, `ReviewService`, `ReviewReasons`, review/override DTOs | built |
+| `demo` | `DemoDataLoader` (`@Profile("mock")`, `rubricai.demo.seed=true`) | built |
+| `evaluation.analytics` | Exam analytics | placeholder |
 | `llm` | `LlmClient`, `EmbeddingClient`, `LlmRequest`, `LlmResult`, `EvaluationContext`, `TransientLlmException`, `PermanentLlmException` | built |
 | `llm.mock` | `MockLlmClient`, `MockEmbeddingClient`, `MockText` (`@Profile("mock")`) | built |
 | `llm.openai` | `OpenAiLlmClient`, `OpenAiEmbeddingClient`, `OpenAiHttp`, `OpenAiClientConfig`, `LlmStartupCheck` (`@Profile("!mock")`) | built |
@@ -354,6 +356,14 @@ EvalJobHandler -> EvaluationService.evaluate(submissionId)  [NO outer transactio
 - **Two-tier validation & repair retry:** `LlmResponseValidator` enforces hard rules (JSON schema, exact criterion coverage, `[0, maxMarks]`, `0.5`-step grid without silent clamping, `[0, 1]` confidence, non-blank justification) and soft verbatim-evidence checks (NFKC + whitespace normalised). Any error triggers at most one repair retry. Persistent hard failures throw a fixed-message `TransientLlmException` (never logging raw LLM output or student answer text) for ST-5 retry/DLQ; persistent evidence mismatches null the offending `evidence` and subtract `0.1` per unverified criterion from `confidence`.
 - **Exception truncation & privacy:** Exception messages recorded to `submissions.failure_reason`, logged by `EvalJobHandler`, or written to `eval.dlq` by `DlqPublisher` are single-line sanitized and truncated to 300 characters (`SubmissionStatusService.sanitizeAndTruncate`). `SubmissionWorkItem`, `LlmRequest`, `EvaluationContext`, `Evaluation`, and `CriterionScore` omit answer text from `toString()`.
 - **Student visibility:** `EvaluationSummaryLookup` maps `AUTO_APPROVED`/`REVIEWED` evaluations into `SubmissionEvaluationView` (`status`, `totalFinalScore`, `maxMarks`, per-criterion `finalScore`, `justification`, `evidence`), hides all scores and criteria when `NEEDS_REVIEW`, and never exposes `modelAnswer`, `keywords`, embeddings, or internal signals.
+
+## 8e. Review queue, override, audit and demo seed (ST-7)
+
+- **Review queue (`GET /api/reviews`):** `TEACHER` only; filters `NEEDS_REVIEW` rows to exams owned by the caller (with optional `examId` ownership check returning 404 for foreign/missing exams), sorted `confidence ASC, createdAt ASC`. Reason codes (`LOW_CONFIDENCE`, `LARGE_GAP`, `INJECTION_SUSPECTED`) are derived using `ScoringProperties` thresholds.
+- **Evaluation detail (`GET /api/evaluations/{id}`):** Verifies exam ownership via `Evaluation -> Submission -> Question -> Exam` (404 for missing or foreign). Returns answer text, teacher-only `modelAnswer`, per-criterion AI/final scores, validating signals (`expectedRatio` + thresholds), `version`, and chronological `evaluation_audit` entries.
+- **Override / confirm (`PUT /api/evaluations/{id}/override`):** Validates `request.version()` against `Evaluation.getVersion()` (stale version throws `ObjectOptimisticLockingFailureException` -> 409 `OPTIMISTIC_LOCK`). Empty/omitted `criteria` confirms as-is (`CONFIRM`, idempotent when already `REVIEWED` so repeated confirms never insert duplicate audit rows). Non-empty `criteria` validates bounds and 0.5 step, updates only `CriterionScore.finalScore`, recomputes `totalFinalScore` server-side, sets `REVIEWED`, and appends `OVERRIDE` audit rows without ever touching `aiScore` or `totalAiScore`.
+- **Current user & CORS:** `GET /api/auth/me` returns `{id, email, role}` for any authenticated user (401 when unauthenticated). CORS allows `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` and `Authorization`, `Content-Type`, `Idempotency-Key`, `X-Trace-Id` from `FRONTEND_ORIGIN`.
+- **`DemoDataLoader`:** Active only under `@Profile("mock")` with `rubricai.demo.seed=true`, idempotent on `teacher@rubricai.demo`, and executes 8 submissions through `EvaluationService.evaluate(...)` without logging credentials.
 
 ## 9. LLM abstraction (ST-2)
 

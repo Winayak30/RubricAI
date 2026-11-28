@@ -593,7 +593,7 @@ Each sub-task is independent and reviewable, and ships its own tests plus an `AR
   4. `EvaluationPipeline` wired into the ST-5 processor interface. The result is persisted in one transaction.
   5. Tests: all of 9.1 for scoring, validator, injection, and pipeline, including the reference test vector, the gap > 0.35 case and the evidence-mismatch case. End-to-end injection test with the mock profile.
 - **Relevant context:** section 6, 9.1, 9.2.
-- **Status:** `[~] awaiting approval`
+- **Status:** `[x] done`
 - **Implementation notes (for later sub-tasks):**
   - **Migration:** `V3__evaluations_and_audit.sql` creates `evaluations` (`uk_evaluations_submission`, `idx_evaluations_needs_review` partial index, `@Version` column `version`), `criterion_scores` (nullable `evidence`, `uk_criterion_scores_eval_criterion`, 0.5-step check constraints), and `evaluation_audit` (ready for ST-7).
   - **Entities:** `Evaluation` and `CriterionScore` keep `totalAiScore`, `aiScore`, and validating signals immutable (no setters).
@@ -612,7 +612,12 @@ Each sub-task is independent and reviewable, and ships its own tests plus an `AR
   3. `@Version` handling mapped to 409 in the global handler.
   4. Tests: override keeps `ai_score`, optimistic lock race, ownership, 401/403.
 - **Relevant context:** sections 4, 6.5, 9.2.
-- **Status:** `[ ] pending`
+- **Status:** `[~] awaiting approval`
+- **Implementation notes (for later sub-tasks):**
+  - **Audit entity:** Added `AuditAction` (`OVERRIDE`, `CONFIRM`), `EvaluationAudit` (append-only, no setters), and `EvaluationAuditRepository` mapping `V3`'s `evaluation_audit` table.
+  - **Review & override API:** Added `ReviewController` and `ReviewService` (`GET /api/reviews` with optional `examId` filter, ordered by `confidence ASC, createdAt ASC`, `ReviewReasons` derived from `ScoringProperties` thresholds; `GET /api/evaluations/{id}` returning full detail including `modelAnswer`, `signals` with `expectedRatio` and thresholds, criteria, and audit history; `PUT /api/evaluations/{id}/override` with `@Version` optimistic lock -> 409, server-side `total_final_score` recompute, immutable `ai_score`/`total_ai_score`, idempotent-safe `CONFIRM` when `criteria` is empty/omitted on an already `REVIEWED` evaluation).
+  - **Auth & CORS additions (beyond original ST-7 brief, requested for frontend readiness):** Added `GET /api/auth/me` returning `{id, email, role}` and updated `SecurityConfig` so `/api/auth/me` requires authentication (401 when unauthenticated) and CORS allows `PATCH` and `Idempotency-Key` from `FRONTEND_ORIGIN` (`http://localhost:5173`).
+  - **Demo seeder & API docs:** Added `DemoDataLoader` (`@Profile("mock")` and `rubricai.demo.seed=true`, idempotent, seeds 1 teacher, 2 students, `"Operating Systems: Mid-Term"`, 3 questions, 10 criteria, and 8 submissions evaluated through `EvaluationService`). Added `API.md` generated from the active controllers.
 
 ### ST-8 — Analytics
 - **Intent:** teacher insight per exam.

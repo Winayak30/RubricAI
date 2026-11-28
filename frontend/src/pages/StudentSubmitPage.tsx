@@ -204,10 +204,7 @@ export function StudentSubmitPage() {
                 }
               />
 
-              <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
-                <p className="font-mono text-xs text-ink-muted">
-                  Idempotency key: {idempotencyKey.slice(0, 8)}…
-                </p>
+              <div className="flex justify-end pt-2">
                 <Button
                   type="submit"
                   variant="primary"

@@ -28,4 +28,30 @@ public interface SubmissionRepository extends JpaRepository<Submission, UUID> {
     @Modifying
     @Query("UPDATE Submission s SET s.publishedAt = :publishedAt, s.updatedAt = :publishedAt WHERE s.id = :id AND s.publishedAt IS NULL")
     int markPublished(@Param("id") UUID id, @Param("publishedAt") Instant publishedAt);
+
+    @Query("SELECT s.status FROM Submission s WHERE s.id = :id")
+    Optional<SubmissionStatus> findStatusById(@Param("id") UUID id);
+
+    @Modifying
+    @Query("UPDATE Submission s SET s.status = com.rubricai.submission.SubmissionStatus.PROCESSING, "
+            + "s.attempts = :attempts, s.updatedAt = :now "
+            + "WHERE s.id = :id AND s.status IN (com.rubricai.submission.SubmissionStatus.PENDING, com.rubricai.submission.SubmissionStatus.PROCESSING)")
+    int markProcessing(@Param("id") UUID id, @Param("attempts") int attempts, @Param("now") Instant now);
+
+    @Modifying
+    @Query("UPDATE Submission s SET s.status = com.rubricai.submission.SubmissionStatus.DONE, "
+            + "s.failureReason = null, s.updatedAt = :now "
+            + "WHERE s.id = :id AND s.status = com.rubricai.submission.SubmissionStatus.PROCESSING")
+    int markDone(@Param("id") UUID id, @Param("now") Instant now);
+
+    @Modifying
+    @Query("UPDATE Submission s SET s.failureReason = :failureReason, s.updatedAt = :now "
+            + "WHERE s.id = :id AND s.status IN (com.rubricai.submission.SubmissionStatus.PENDING, com.rubricai.submission.SubmissionStatus.PROCESSING)")
+    int recordFailureReason(@Param("id") UUID id, @Param("failureReason") String failureReason, @Param("now") Instant now);
+
+    @Modifying
+    @Query("UPDATE Submission s SET s.status = com.rubricai.submission.SubmissionStatus.FAILED, "
+            + "s.failureReason = :failureReason, s.updatedAt = :now "
+            + "WHERE s.id = :id AND s.status IN (com.rubricai.submission.SubmissionStatus.PENDING, com.rubricai.submission.SubmissionStatus.PROCESSING)")
+    int markFailed(@Param("id") UUID id, @Param("failureReason") String failureReason, @Param("now") Instant now);
 }

@@ -2,12 +2,12 @@
 
 Teachers define exams with per-question rubrics. Students submit descriptive answers, and the system evaluates them against the rubric. See [`spec.md`](spec.md) for the full v2 specification and [`PLAN.md`](PLAN.md) for the implementation plan.
 
-## What exists today (ST-0 scaffold, ST-1 auth, ST-2 LLM, ST-3 exam management, ST-4 submissions & publishing)
+## What exists today (ST-0 scaffold, ST-1 auth, ST-2 LLM, ST-3 exam management, ST-4 submissions & publishing, ST-5 stream worker)
 
 - Spring Boot 3.5 backend skeleton in [`backend/`](backend) (Java 21, Maven wrapper included), organised by feature package.
 - Flyway migrations V1 (users, exams, questions, criteria, pgvector) and V2 (`submissions` table with idempotency constraint and `published_at`). Hibernate runs with `ddl-auto=validate`.
 - One error format (`ApiError`) for every failing request, a request trace id (`X-Trace-Id` header, in logs and in error bodies), and a `PageResponse` envelope for lists.
-- Startup-validated configuration for JWT, CORS, rate limits, streams, reconciler, and scoring/LLM properties.
+- Startup-validated configuration for JWT, CORS, rate limits, streams, worker, reconciler, and scoring/LLM properties.
 - `GET /actuator/health` (public).
 - Authentication: `POST /api/auth/register` and `POST /api/auth/login`. Passwords are hashed with BCrypt, login returns a signed JWT (HS256) with its expiry and role. Roles are `TEACHER` and `STUDENT`.
 - Login is rate limited to 5 attempts per minute per client IP and email.
@@ -24,8 +24,14 @@ Teachers define exams with per-question rubrics. Students submit descriptive ans
   - `PendingSubmissionReconciler`: Scheduled background task recovers and publishes any unpublished pending submissions if Redis was temporarily unavailable.
   - Submission rate limiting: 10 per minute per student (429 with `Retry-After`).
   - Student submission reads: `GET /api/submissions` (paginated, newest first) and `GET /api/submissions/{id}` (own submissions only; returns 404 for other students).
+- Redis Streams Worker, Retry & DLQ (ST-5):
+  - `StreamInitializer` creates consumer group `eval-workers` on `eval.jobs` with `MKSTREAM` at startup.
+  - `EvalStreamConsumer` (`rubricai.worker.enabled=true` by default) reads jobs via `XREADGROUP` with a bounded worker pool and graceful shutdown.
+  - `EvalRetryReclaimer` reclaims stalled/orphaned pending entries via `XPENDING` + `XCLAIM` using capped exponential backoff (2s, 4s) and orphan idle time (120s).
+  - Permanent errors and exhausted retries route to `eval.dlq` (`MAXLEN ~`) and mark the submission `FAILED`.
+  - Currently uses a temporary `PlaceholderEvaluationProcessor` that marks consumed submissions `DONE` without scoring (replaced by the real evaluation pipeline in ST-6).
 - `docker-compose.yml` with PostgreSQL 16 + pgvector and Redis 7.
-- Integration tests with Testcontainers covering auth, exams, submissions, idempotency, concurrency, rate limits, publisher gap & reconciliation, and submission guards.
+- Integration tests with Testcontainers covering auth, exams, submissions, idempotency, concurrency, rate limits, publisher gap & reconciliation, submission guards, and the stream worker/retry/DLQ flow.
 
 ## Prerequisites
 
@@ -162,6 +168,17 @@ $res2 = Invoke-RestMethod -Method Post -Uri "$base/api/submissions" -Headers $he
 
 # Check the Redis stream length (should be 1, because replay did not publish a duplicate)
 # docker compose exec redis redis-cli XLEN eval.jobs
+
+# Poll GET /api/submissions/{id} until the worker marks it DONE (using temporary PlaceholderEvaluationProcessor until ST-6)
+do {
+    Start-Sleep -Milliseconds 300
+    $polled = Invoke-RestMethod -Uri "$base/api/submissions/$($res1.id)" -Headers $student
+    "Polled status: $($polled.status)"
+} while ($polled.status -in @("PENDING", "PROCESSING"))
+
+# Verify PEL is empty (0 pending) and DLQ is empty (0)
+# docker compose exec -T redis redis-cli XPENDING eval.jobs eval-workers
+# docker compose exec -T redis redis-cli XLEN eval.dlq
 ```
 
 If port 5432 is already in use on your machine, set `POSTGRES_PORT` (for example `5433`) and the same port in `DB_URL` in `.env`.
@@ -183,4 +200,4 @@ All settings come from environment variables. See [`.env.example`](.env.example)
 
 ## Future Scope
 
-Everything in [`PLAN.md`](PLAN.md) beyond ST-4 is not built yet: the Redis Streams evaluation worker, hybrid scoring (nothing evaluates answers yet), the review queue, analytics, observability, the React frontend, and the backend service in Docker Compose.
+Everything in [`PLAN.md`](PLAN.md) beyond ST-5 is not built yet: hybrid scoring and the real LLM evaluation pipeline (the worker currently uses a temporary placeholder processor until ST-6), the review queue, analytics, observability, the React frontend, and the backend service in Docker Compose.

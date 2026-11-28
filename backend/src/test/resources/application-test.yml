@@ -14,3 +14,7 @@ rubricai:
       window-seconds: 60
   reconciler:
     scheduler-enabled: false
+  worker:
+    # Disabled by default in API-only tests so ST-4 submission tests can observe PENDING rows in eval.jobs.
+    # ST-5 worker tests explicitly enable it.
+    enabled: false

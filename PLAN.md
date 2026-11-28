@@ -554,7 +554,7 @@ Each sub-task is independent and reviewable, and ships its own tests plus an `AR
   5. `GET /submissions` and `GET /submissions/{id}` (own only, scores hidden while NEEDS_REVIEW).
   6. Tests: idempotency (including concurrency), 202 contract, 422 on an incomplete rubric, 401/403/404, publisher gap.
 - **Relevant context:** sections 4, 5.2, 9.2.
-- **Status:** `[~] awaiting approval`
+- **Status:** `[x] done`
 - **Implementation notes (for later sub-tasks):**
   - Migration: `V2__submissions.sql` adds the `submissions` table, constraints (status check, attempts check, not-blank check, unique constraint `uk_submissions_student_idempotency`), and indexes (`idx_submissions_student_id_created_at`, `idx_submissions_question_id`, `idx_submissions_pending`).
   - **Submission API:** `POST /api/submissions` is restricted to `ROLE_STUDENT`. It requires the `Idempotency-Key` header (1–100 printable ASCII characters, validated by `IdempotencyKeys`). Max answer length is configurable via `rubricai.submission.max-answer-length` (default 10,000).
@@ -576,7 +576,12 @@ Each sub-task is independent and reviewable, and ships its own tests plus an `AR
   4. Processor interface with a stub implementation for tests.
   5. Tests: happy path ack, retry timing, DLQ after 3 attempts, permanent error, crash recovery, duplicate delivery.
 - **Relevant context:** section 5, section 9.2.
-- **Status:** `[ ] pending`
+- **Status:** `[~] awaiting approval`
+- **Implementation notes (for later sub-tasks):**
+  - **Properties:** `StreamProperties` (`rubricai.stream.*`) now includes `dlqStream` (`eval.dlq`), `consumerGroup` (`eval-workers`), and `dlqMaxLen` (`10000`). `WorkerProperties` (`rubricai.worker.*`) binds `enabled` (default `true`; `false` in `application-test.yml` so ST-0..ST-4 API tests stay isolated), `consumerName` (defaults to `<hostname>-<uuid>`), `batchSize`, `blockTimeoutMs`, `poolSize`, `maxAttempts` (3), `backoffBaseMs` (2000), `backoffCapMs` (60000), `reclaimIntervalMs` (1000), and `orphanIdleMs` (120000).
+  - **Submission status boundary:** `SubmissionStatusService` in `com.rubricai.submission` exposes `findStatus`, conditional `markProcessing` (`WHERE status IN (PENDING, PROCESSING)`), transactional `markDone` (`Propagation.MANDATORY`), `recordFailureReason` (truncated to 500 chars), and `markFailed`. `submission` has zero dependency on `evaluation`.
+  - **Temporary processor:** `EvaluationProcessor.process(UUID submissionId)` is defined in `com.rubricai.evaluation.pipeline`. `PlaceholderEvaluationProcessor` is a **temporary** ST-5 implementation that logs that evaluation is not implemented yet and returns normally so consumed jobs transition to `DONE`. ST-6 will replace it with `EvaluationPipeline`.
+  - **Worker, retry & DLQ:** `StreamInitializer` idempotently runs `XGROUP CREATE ... 0-0 MKSTREAM` (tolerating `BUSYGROUP`) at startup before `EvalStreamConsumer`. `EvalStreamConsumer` (`SmartLifecycle`) reads batches via `XREADGROUP`, tracks `inFlight` entries, dispatches to a bounded `ThreadPoolExecutor`, runs `EvaluationProcessor` + `markDone` in one transaction, and `XACK`s after commit. `EvalRetryReclaimer` scans `XPENDING` extended, skips `inFlight` entries, and `XCLAIM`s eligible entries (`idle >= backoff(deliveryCount)` for own entries, `idle >= orphanIdleMs` for other consumers), handing them to the same pool. Permanent errors (`PermanentLlmException`, `NotFoundException`, `UnprocessableEntityException`, missing submission) and exhausted transient failures (`attemptNumber >= maxAttempts`) publish to `eval.dlq` via `DlqPublisher` (`MAXLEN ~`), mark the submission `FAILED`, and `XACK` the original entry.
 
 ### ST-6 — Evaluation pipeline and hybrid scoring
 - **Intent:** the core grading logic.

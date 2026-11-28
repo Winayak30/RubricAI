@@ -2,15 +2,15 @@
 
 This document records the flow, the design decisions and the reasons for them. It is updated after every feature. See [`PLAN.md`](PLAN.md) for the full plan and [`spec.md`](spec.md) for the specification.
 
-Status: ST-0 (scaffold and infrastructure), ST-1 (authentication and security), ST-2 (LLM abstraction and mocks), ST-3 (exam, question and rubric management, completed), and ST-4 (submission API and job publishing, awaiting approval). Sections marked *planned* describe agreed design that is not built yet.
+Status: ST-0 (scaffold and infrastructure), ST-1 (authentication and security), ST-2 (LLM abstraction and mocks), ST-3 (exam, question and rubric management, completed), ST-4 (submission API and job publishing, completed), and ST-5 (stream worker, retry and DLQ, awaiting approval). Sections marked *planned* describe agreed design that is not built yet.
 
 ## 1. System overview
 
 A modular monolith. One Spring Boot application will serve the REST API and run the evaluation worker. PostgreSQL 16 (with pgvector) is the system of record. Redis 7 carries the job stream and rate limiting.
 
-**Built now:** the application skeleton, the Flyway-managed schema for users, exams, questions, rubric criteria and submissions, the shared error/trace/pagination plumbing, validated configuration, the local infrastructure (Docker Compose), authentication (register, login, JWT, role-based access, login rate limiting), LLM and embedding clients behind interfaces (deterministic mocks and OpenAI-compatible client), exam/question/rubric-criterion management with ownership, student-safe views, embedding on save, submission API with idempotency and rate limiting, after-commit Redis stream publishing, pending submission reconciler, and real database question submission guard.
+**Built now:** the application skeleton, the Flyway-managed schema for users, exams, questions, rubric criteria and submissions, the shared error/trace/pagination plumbing, validated configuration, the local infrastructure (Docker Compose), authentication (register, login, JWT, role-based access, login rate limiting), LLM and embedding clients behind interfaces (deterministic mocks and OpenAI-compatible client), exam/question/rubric-criterion management with ownership, student-safe views, embedding on save, submission API with idempotency and rate limiting, after-commit Redis stream publishing, pending submission reconciler, real database question submission guard, and the Redis Streams worker (`StreamInitializer`, `EvalStreamConsumer`, `EvalRetryReclaimer`, `DlqPublisher`, `BackoffCalculator`) backed by a temporary `PlaceholderEvaluationProcessor`.
 
-**Planned:** stream worker (ST-5), evaluation pipeline (ST-6), review and override (ST-7), analytics (ST-8), observability (ST-9), frontend (ST-10).
+**Planned:** evaluation pipeline & hybrid scoring (ST-6), review and override (ST-7), analytics (ST-8), observability (ST-9), frontend (ST-10).
 
 ## 2. Package layout
 
@@ -18,7 +18,7 @@ Package by feature under `com.rubricai`. Dependencies run controller -> service 
 
 | Package | Purpose | State |
 |---|---|---|
-| `common.config` | Validated properties (`JwtProperties`, `CorsProperties`, `RateLimitProperties`, `SubmissionProperties`, `StreamProperties`, `ReconcilerProperties`, `ScoringProperties`, `SignalWeights`, `LlmProperties`), `Clock` bean | built |
+| `common.config` | Validated properties (`JwtProperties`, `CorsProperties`, `RateLimitProperties`, `SubmissionProperties`, `StreamProperties`, `WorkerProperties`, `ReconcilerProperties`, `ScoringProperties`, `SignalWeights`, `LlmProperties`), `Clock` bean | built |
 | `common.error` | `ApiError`, `ApiErrorFactory`, `GlobalExceptionHandler`, `ApiException`, `NotFoundException`, `ConflictException`, `InvalidRequestException`, `UnprocessableEntityException` | built |
 | `common.web` | `TraceIdFilter`, `PageResponse`, `PageRequests` | built |
 | `common.ratelimit` | `RedisRateLimiter`, `RateLimitResult`, `RateLimitExceededException` | built |
@@ -27,8 +27,10 @@ Package by feature under `com.rubricai`. Dependencies run controller -> service 
 | `auth.security` | `JwtService`, `JwtAuthFilter`, `SecurityConfig`, `ApiSecurityErrorHandler`, `JwtSecretStartupCheck`, `AuthenticatedUser`, `IssuedToken`, `Ownership` | built |
 | `exam` | `ExamAccess` (ownership lookups), `QuestionSubmissionGuard`, `Marks` | built |
 | `exam.exam`, `exam.question`, `exam.rubric` | Entities, repositories, services, controllers and DTOs for exams, questions (plus `Keywords`) and criteria (plus `RubricService`) | built |
-| `submission`, `submission.dto`, `submission.publish` | `Submission`, `SubmissionRepository`, `SubmissionService`, `SubmissionController`, `DatabaseQuestionSubmissionGuard`, `EvalJobPublisher`, `SubmissionPublisherService`, `PendingSubmissionReconciler` | built |
-| `evaluation.*` | Worker, pipeline, scoring, review, analytics | placeholder |
+| `submission`, `submission.dto`, `submission.publish` | `Submission`, `SubmissionRepository`, `SubmissionService`, `SubmissionStatusService`, `SubmissionController`, `DatabaseQuestionSubmissionGuard`, `EvalJobPublisher`, `SubmissionPublisherService`, `PendingSubmissionReconciler` | built |
+| `evaluation.worker` | `StreamInitializer`, `EvalStreamConsumer`, `EvalJobHandler`, `EvalRetryReclaimer`, `DlqPublisher`, `BackoffCalculator` | built |
+| `evaluation.pipeline` | `EvaluationProcessor` interface and **temporary** `PlaceholderEvaluationProcessor` (ST-6 replaces with real pipeline) | temporary |
+| `evaluation.scoring`, `evaluation.review`, `evaluation.analytics` | Hybrid scoring, review/override, analytics | placeholder |
 | `llm` | `LlmClient`, `EmbeddingClient`, `LlmRequest`, `LlmResult`, `EvaluationContext`, `TransientLlmException`, `PermanentLlmException` | built |
 | `llm.mock` | `MockLlmClient`, `MockEmbeddingClient`, `MockText` (`@Profile("mock")`) | built |
 | `llm.openai` | `OpenAiLlmClient`, `OpenAiEmbeddingClient`, `OpenAiHttp`, `OpenAiClientConfig`, `LlmStartupCheck` (`@Profile("!mock")`) | built |
@@ -288,6 +290,46 @@ Student -> POST /api/submissions (Idempotency-Key) -> SubmissionController -> Su
   - Subsequent reconciler runs publish 0.
 - `DatabaseQuestionSubmissionGuardTest`:
   - Real guard integration with database: prevents exam/question deletes and rubric edits once a submission exists.
+
+## 8c. Stream worker, retry and DLQ (ST-5)
+
+```
+eval.jobs --(XREADGROUP >)--> EvalStreamConsumer --(bounded pool)--> EvalJobHandler
+                                    ^                                     |
+                                    | (same pool)                         +-- 1. findStatus (DONE/FAILED -> XACK, missing -> DLQ)
+EvalRetryReclaimer --(XPENDING + XCLAIM)--+                               +-- 2. markProcessing(attempts = deliveryCount)
+                                                                          +-- 3. Tx: EvaluationProcessor.process + markDone
+                                                                          +-- 4. post-commit XACK (or transient leave pending / DLQ on permanent or max attempts)
+```
+
+### Startup, consumer identity, and temporary processor
+- **`StreamInitializer`** implements `SmartLifecycle` at phase `Integer.MAX_VALUE - 100` (before `EvalStreamConsumer` at `Integer.MAX_VALUE`) and runs `XGROUP CREATE eval.jobs eval-workers 0-0 MKSTREAM`, tolerating `BUSYGROUP`.
+- **`WorkerProperties`** (`rubricai.worker.*`) configures `enabled` (default `true`; `false` in `application-test.yml`), `consumerName` (defaults to `<hostname>-<uuid>` per JVM), `batchSize`, `blockTimeoutMs`, `poolSize`, `maxAttempts` (default 3), `backoffBaseMs` (default 2000), `backoffCapMs` (default 60000), `reclaimIntervalMs` (default 1000), and `orphanIdleMs` (default 120000).
+- **`EvaluationProcessor` and temporary `PlaceholderEvaluationProcessor`:** `EvaluationProcessor.process(UUID submissionId)` decouples the stream worker (ST-5) from scoring logic (ST-6). Currently `PlaceholderEvaluationProcessor` logs that evaluation is not implemented yet and returns normally so submissions transition to `DONE`. **This placeholder is temporary and will be replaced by `EvaluationPipeline` in ST-6.**
+- **Package boundary:** `SubmissionStatusService` in `com.rubricai.submission` exposes conditional `UPDATE ... WHERE status IN (...)` transitions so `evaluation` calls `submission` without creating a dependency cycle.
+
+### Exact delivery counting (guaranteeing at most `maxAttempts` total attempts)
+- **Initial delivery (`XREADGROUP ... >`):** Redis places the new entry in the consumer's PEL with delivery count `1`. `EvalStreamConsumer` dispatches it with `attemptNumber = 1`.
+- **Reclaim (`XPENDING` extended + `XCLAIM`):** `EvalRetryReclaimer` inspects `PendingMessage.getTotalDeliveryCount()` (`priorDeliveries`) from `XPENDING`.
+  - If `priorDeliveries < maxAttempts` and `idle >= requiredIdle`, `XCLAIM` atomically transfers ownership and **increments the Redis PEL delivery count by 1** (`nextAttempt = priorDeliveries + 1`), and only proceeds if `XCLAIM` returns the entry (preventing two workers from double-claiming).
+  - If `priorDeliveries >= maxAttempts` (for example, a worker crashed during attempt 3 before DLQing/acking), `EvalRetryReclaimer` passes `attemptNumber = maxAttempts + 1`, and `EvalJobHandler` sends the entry straight to `eval.dlq` + `FAILED` + `XACK` **without** invoking `EvaluationProcessor` a 4th time.
+- **In-flight guard:** `EvalStreamConsumer` tracks active `RecordId`s in `inFlight`. `EvalRetryReclaimer` skips any `inFlight` entry so slow jobs are never reclaimed mid-execution inside the same JVM.
+
+### Backoff, orphan reclaim, and failure routing (no blocking sleeps)
+- **Backoff (`BackoffCalculator`):** `min(backoffCapMs, backoffBaseMs * 2^(deliveryCount - 1))` (default: 2s after attempt 1, 4s after attempt 2). Timing comes exclusively from Redis PEL idle time checked by the scheduled reclaimer—never `Thread.sleep`.
+- **Orphan crash recovery:** Entries owned by a different consumer require `idle >= max(orphanIdleMs, backoff(deliveryCount))` (default `orphanIdleMs` = 120s) before `XCLAIM`.
+- **Permanent failures** (`PermanentLlmException`, `NotFoundException`, `UnprocessableEntityException`, missing submission, malformed payload) go straight to `eval.dlq` (`XADD ... MAXLEN ~`), transition the submission to `FAILED` with a 500-char truncated `failure_reason` (no answer text), and `XACK` the original entry.
+- **Transient failures** (`TransientLlmException` and unexpected runtime exceptions) record the truncated `failure_reason`:
+  - If `attemptNumber < maxAttempts`: do **not** `XACK`, leaving the entry pending in the PEL.
+  - If `attemptNumber >= maxAttempts`: publish to `eval.dlq` (`submissionId`, `attempts`, `lastError`, `failedAt`, `originalEntryId`), mark submission `FAILED`, and `XACK`.
+- **Graceful shutdown (`SmartLifecycle`):** `EvalStreamConsumer.stop()` flips `running = false`, wakes/waits for the reader loop to stop issuing `XREADGROUP`, shuts down the bounded `ThreadPoolExecutor` and awaits completion of all in-flight jobs, leaving unacked entries pending in the PEL.
+
+### Tests
+- `BackoffCalculatorTest`: exponential progression, cap, overflow safety, invalid arguments.
+- `PropertiesValidationTest`: validates `StreamProperties` and `WorkerProperties` including `<hostname>-<uuid>` default consumer name.
+- `StreamWorkerIntegrationTest`: happy path (`DONE` + empty PEL), growing retry gaps with Awaitility, fail-once-then-succeed (`attempts = 2`), DLQ after 3 transient failures (all 5 DLQ fields + 500-char truncation + acked original), permanent errors straight to DLQ on attempt 1, crash recovery after orphan idle time, duplicate delivery idempotency, and `StreamInitializer` idempotency.
+- `WorkerDisabledTest`: `rubricai.worker.enabled=false` performs no consumption.
+- `WorkerGracefulShutdownTest`: `stop()` stops reading, waits for the in-flight job to finish, and leaves unacked jobs pending.
 
 ## 9. LLM abstraction (ST-2)
 

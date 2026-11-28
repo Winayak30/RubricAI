@@ -6,20 +6,14 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
 /**
- * Redis stream configuration for job publishing and worker consuming.
+ * Redis stream configuration for job publishing, worker consumption, and dead-lettering.
  */
 @Validated
 @ConfigurationProperties(prefix = "rubricai.stream")
 public record StreamProperties(
-        @NotBlank String jobStream,
-        @Min(1) long maxLen) {
-
-    public StreamProperties {
-        if (jobStream == null || jobStream.isBlank()) {
-            jobStream = "eval.jobs";
-        }
-        if (maxLen <= 0) {
-            maxLen = 10000;
-        }
-    }
+        @NotBlank(message = "JOB_STREAM must not be blank") String jobStream,
+        @NotBlank(message = "DLQ_STREAM must not be blank") String dlqStream,
+        @NotBlank(message = "CONSUMER_GROUP must not be blank") String consumerGroup,
+        @Min(value = 1, message = "maxLen must be at least 1") long maxLen,
+        @Min(value = 1, message = "dlqMaxLen must be at least 1") long dlqMaxLen) {
 }

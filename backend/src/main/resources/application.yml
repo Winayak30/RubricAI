@@ -82,7 +82,21 @@ rubricai:
     max-answer-length: ${SUBMISSION_MAX_ANSWER_LENGTH:10000}
   stream:
     job-stream: ${JOB_STREAM:eval.jobs}
+    dlq-stream: ${DLQ_STREAM:eval.dlq}
+    consumer-group: ${CONSUMER_GROUP:eval-workers}
     max-len: ${JOB_STREAM_MAX_LEN:10000}
+    dlq-max-len: ${DLQ_STREAM_MAX_LEN:10000}
+  worker:
+    enabled: ${WORKER_ENABLED:true}
+    consumer-name: ${WORKER_CONSUMER_NAME:}
+    batch-size: ${WORKER_BATCH_SIZE:10}
+    block-timeout-ms: ${WORKER_BLOCK_TIMEOUT_MS:2000}
+    pool-size: ${WORKER_POOL_SIZE:4}
+    max-attempts: ${WORKER_MAX_ATTEMPTS:3}
+    backoff-base-ms: ${WORKER_BACKOFF_BASE_MS:2000}
+    backoff-cap-ms: ${WORKER_BACKOFF_CAP_MS:60000}
+    reclaim-interval-ms: ${WORKER_RECLAIM_INTERVAL_MS:1000}
+    orphan-idle-ms: ${WORKER_ORPHAN_IDLE_MS:120000}
   reconciler:
     scheduler-enabled: ${RECONCILER_SCHEDULER_ENABLED:true}
     age-threshold-seconds: ${RECONCILER_AGE_THRESHOLD_SECONDS:30}

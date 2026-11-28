@@ -28,7 +28,8 @@ class PropertiesValidationTest {
             RateLimitProperties.class,
             SubmissionProperties.class,
             StreamProperties.class,
-            ReconcilerProperties.class
+            ReconcilerProperties.class,
+            WorkerProperties.class
     })
     static class Props {
     }
@@ -46,10 +47,23 @@ class PropertiesValidationTest {
             "rubricai.rate-limit.submission.window-seconds=60",
             "rubricai.submission.max-answer-length=10000",
             "rubricai.stream.job-stream=eval.jobs",
+            "rubricai.stream.dlq-stream=eval.dlq",
+            "rubricai.stream.consumer-group=eval-workers",
             "rubricai.stream.max-len=10000",
+            "rubricai.stream.dlq-max-len=10000",
             "rubricai.reconciler.scheduler-enabled=true",
             "rubricai.reconciler.age-threshold-seconds=30",
-            "rubricai.reconciler.fixed-delay-ms=10000"
+            "rubricai.reconciler.fixed-delay-ms=10000",
+            "rubricai.worker.enabled=true",
+            "rubricai.worker.consumer-name=",
+            "rubricai.worker.batch-size=10",
+            "rubricai.worker.block-timeout-ms=2000",
+            "rubricai.worker.pool-size=4",
+            "rubricai.worker.max-attempts=3",
+            "rubricai.worker.backoff-base-ms=2000",
+            "rubricai.worker.backoff-cap-ms=60000",
+            "rubricai.worker.reclaim-interval-ms=1000",
+            "rubricai.worker.orphan-idle-ms=120000"
     };
 
     @Test
@@ -66,12 +80,22 @@ class PropertiesValidationTest {
 
             StreamProperties stream = ctx.getBean(StreamProperties.class);
             assertThat(stream.jobStream()).isEqualTo("eval.jobs");
+            assertThat(stream.dlqStream()).isEqualTo("eval.dlq");
+            assertThat(stream.consumerGroup()).isEqualTo("eval-workers");
             assertThat(stream.maxLen()).isEqualTo(10000);
+            assertThat(stream.dlqMaxLen()).isEqualTo(10000);
 
             ReconcilerProperties reconciler = ctx.getBean(ReconcilerProperties.class);
             assertThat(reconciler.schedulerEnabled()).isTrue();
             assertThat(reconciler.ageThresholdSeconds()).isEqualTo(30);
             assertThat(reconciler.fixedDelayMs()).isEqualTo(10000);
+
+            WorkerProperties worker = ctx.getBean(WorkerProperties.class);
+            assertThat(worker.enabled()).isTrue();
+            assertThat(worker.consumerName()).contains("-");
+            assertThat(worker.maxAttempts()).isEqualTo(3);
+            assertThat(worker.backoffBaseMs()).isEqualTo(2000);
+            assertThat(worker.orphanIdleMs()).isEqualTo(120000);
         });
     }
 
@@ -151,5 +175,25 @@ class PropertiesValidationTest {
         SignalWeights w = SignalWeights.parse(" Semantic = 0.5 , KEYWORD=0.5 ");
         assertThat(w.semantic()).isEqualByComparingTo(new BigDecimal("0.5"));
         assertThat(w.keyword()).isEqualByComparingTo(new BigDecimal("0.5"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "rubricai.stream.dlq-stream=",
+            "rubricai.stream.consumer-group=",
+            "rubricai.stream.max-len=0",
+            "rubricai.stream.dlq-max-len=0",
+            "rubricai.worker.batch-size=0",
+            "rubricai.worker.block-timeout-ms=0",
+            "rubricai.worker.pool-size=0",
+            "rubricai.worker.max-attempts=0",
+            "rubricai.worker.backoff-base-ms=0",
+            "rubricai.worker.backoff-cap-ms=0",
+            "rubricai.worker.reclaim-interval-ms=49",
+            "rubricai.worker.orphan-idle-ms=0"
+    })
+    void invalidStreamOrWorkerPropertiesFailStartup(String override) {
+        runner.withPropertyValues(VALID).withPropertyValues(override)
+                .run(ctx -> assertThat(ctx).hasFailed());
     }
 }

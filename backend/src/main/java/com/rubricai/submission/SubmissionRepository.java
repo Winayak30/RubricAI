@@ -32,6 +32,14 @@ public interface SubmissionRepository extends JpaRepository<Submission, UUID> {
     @Query("SELECT s.status FROM Submission s WHERE s.id = :id")
     Optional<SubmissionStatus> findStatusById(@Param("id") UUID id);
 
+    @Query("SELECT new com.rubricai.submission.SubmissionWorkItem(s.id, s.questionId, s.answerText, s.status) "
+            + "FROM Submission s WHERE s.id = :id")
+    Optional<SubmissionWorkItem> findWorkItemById(@Param("id") UUID id);
+
+    @Modifying
+    @Query("UPDATE Submission s SET s.injectionFlag = true, s.updatedAt = :now WHERE s.id = :id")
+    int markInjectionFlagged(@Param("id") UUID id, @Param("now") Instant now);
+
     @Modifying
     @Query("UPDATE Submission s SET s.status = com.rubricai.submission.SubmissionStatus.PROCESSING, "
             + "s.attempts = :attempts, s.updatedAt = :now "

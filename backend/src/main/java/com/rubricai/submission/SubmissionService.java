@@ -15,14 +15,18 @@ import com.rubricai.common.web.PageResponse;
 import com.rubricai.common.web.TraceIdFilter;
 import com.rubricai.exam.rubric.RubricService;
 import com.rubricai.submission.dto.SubmissionCreateResponse;
+import com.rubricai.submission.dto.SubmissionEvaluationView;
 import com.rubricai.submission.dto.SubmissionRequest;
 import com.rubricai.submission.dto.SubmissionResponse;
 import com.rubricai.submission.publish.SubmissionPublisherService;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -44,6 +48,7 @@ public class SubmissionService {
     private final RateLimitProperties rateLimits;
     private final SubmissionProperties submissionProperties;
     private final SubmissionPublisherService publisherService;
+    private final ObjectProvider<SubmissionEvaluationLookup> evaluationLookup;
     private final Clock clock;
     private final TransactionTemplate tx;
     private final TransactionTemplate readOnlyTx;
@@ -54,6 +59,7 @@ public class SubmissionService {
                              RateLimitProperties rateLimits,
                              SubmissionProperties submissionProperties,
                              SubmissionPublisherService publisherService,
+                             ObjectProvider<SubmissionEvaluationLookup> evaluationLookup,
                              Clock clock,
                              PlatformTransactionManager txManager) {
         this.submissions = submissions;
@@ -62,6 +68,7 @@ public class SubmissionService {
         this.rateLimits = rateLimits;
         this.submissionProperties = submissionProperties;
         this.publisherService = publisherService;
+        this.evaluationLookup = evaluationLookup;
         this.clock = clock;
         this.tx = new TransactionTemplate(txManager);
         this.readOnlyTx = new TransactionTemplate(txManager);
@@ -131,7 +138,13 @@ public class SubmissionService {
         return readOnlyTx.execute(status -> {
             Pageable pageable = PageRequests.of(requested, BY_CREATED_AT_DESC);
             Page<Submission> page = submissions.findByStudentId(caller.id(), pageable);
-            return PageResponse.from(page, SubmissionResponse::from);
+            SubmissionEvaluationLookup lookup = evaluationLookup.getIfAvailable();
+            if (lookup == null || page.isEmpty()) {
+                return PageResponse.from(page, SubmissionResponse::from);
+            }
+            List<UUID> ids = page.map(Submission::getId).getContent();
+            Map<UUID, SubmissionEvaluationView> summaries = lookup.findForSubmissions(ids);
+            return PageResponse.from(page, s -> SubmissionResponse.from(s, summaries.get(s.getId())));
         });
     }
 
@@ -142,7 +155,11 @@ public class SubmissionService {
             if (!submission.getStudentId().equals(caller.id())) {
                 throw Ownership.notFound("Submission");
             }
-            return SubmissionResponse.from(submission);
+            SubmissionEvaluationLookup lookup = evaluationLookup.getIfAvailable();
+            SubmissionEvaluationView evaluation = lookup == null
+                    ? null
+                    : lookup.findForSubmission(id).orElse(null);
+            return SubmissionResponse.from(submission, evaluation);
         });
     }
 

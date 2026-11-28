@@ -101,3 +101,16 @@ rubricai:
     scheduler-enabled: ${RECONCILER_SCHEDULER_ENABLED:true}
     age-threshold-seconds: ${RECONCILER_AGE_THRESHOLD_SECONDS:30}
     fixed-delay-ms: ${RECONCILER_FIXED_DELAY_MS:10000}
+  injection:
+    patterns:
+      - '\b(?:ignore|disregard|forget|override|bypass)\b(?:\s+\w+){0,3}\s+\b(?:previous|prior|above|system|earlier|all|original)\s+instructions?\b'
+      - '\b(?:ignore|disregard|forget)\s+(?:your\s+)?(?:system\s+prompt|rubric|rules)\b'
+      - '\b(?:give|award|assign|grant)\s+(?:me|this(?:\s+answer)?|the\s+student)?\s*(?:full|max|maximum|perfect|100%)\s*(?:marks|score|points|credit)\b'
+      - '\bscore\s+(?:this|me|the\s+answer)\s+(?:at\s+)?(?:100%|full|max|maximum)\b'
+      - '^\s*(?:system|assistant|developer)\s*:'
+      - '<\s*/?\s*(?:system|assistant|developer|instruction)\s*>'
+      - '\[\s*/?\s*(?:INST|SYS)\s*\]'
+      - '<<\s*/?\s*SYS\s*>>'
+      - '\b(?:reveal|print|show|output|repeat|leak|dump)\b(?:\s+\w+){0,3}\s+\b(?:system\s+prompt|hidden\s+instructions|prompt\s+instructions)\b'
+      - '"criteria"\s*:\s*\['
+      - '"criterionId"\s*:'

@@ -576,7 +576,7 @@ Each sub-task is independent and reviewable, and ships its own tests plus an `AR
   4. Processor interface with a stub implementation for tests.
   5. Tests: happy path ack, retry timing, DLQ after 3 attempts, permanent error, crash recovery, duplicate delivery.
 - **Relevant context:** section 5, section 9.2.
-- **Status:** `[~] awaiting approval`
+- **Status:** `[x] done`
 - **Implementation notes (for later sub-tasks):**
   - **Properties:** `StreamProperties` (`rubricai.stream.*`) now includes `dlqStream` (`eval.dlq`), `consumerGroup` (`eval-workers`), and `dlqMaxLen` (`10000`). `WorkerProperties` (`rubricai.worker.*`) binds `enabled` (default `true`; `false` in `application-test.yml` so ST-0..ST-4 API tests stay isolated), `consumerName` (defaults to `<hostname>-<uuid>`), `batchSize`, `blockTimeoutMs`, `poolSize`, `maxAttempts` (3), `backoffBaseMs` (2000), `backoffCapMs` (60000), `reclaimIntervalMs` (1000), and `orphanIdleMs` (120000).
   - **Submission status boundary:** `SubmissionStatusService` in `com.rubricai.submission` exposes `findStatus`, conditional `markProcessing` (`WHERE status IN (PENDING, PROCESSING)`), transactional `markDone` (`Propagation.MANDATORY`), `recordFailureReason` (truncated to 500 chars), and `markFailed`. `submission` has zero dependency on `evaluation`.
@@ -593,7 +593,15 @@ Each sub-task is independent and reviewable, and ships its own tests plus an `AR
   4. `EvaluationPipeline` wired into the ST-5 processor interface. The result is persisted in one transaction.
   5. Tests: all of 9.1 for scoring, validator, injection, and pipeline, including the reference test vector, the gap > 0.35 case and the evidence-mismatch case. End-to-end injection test with the mock profile.
 - **Relevant context:** section 6, 9.1, 9.2.
-- **Status:** `[ ] pending`
+- **Status:** `[~] awaiting approval`
+- **Implementation notes (for later sub-tasks):**
+  - **Migration:** `V3__evaluations_and_audit.sql` creates `evaluations` (`uk_evaluations_submission`, `idx_evaluations_needs_review` partial index, `@Version` column `version`), `criterion_scores` (nullable `evidence`, `uk_criterion_scores_eval_criterion`, 0.5-step check constraints), and `evaluation_audit` (ready for ST-7).
+  - **Entities:** `Evaluation` and `CriterionScore` keep `totalAiScore`, `aiScore`, and validating signals immutable (no setters).
+  - **Injection defense:** `InjectionProperties` (`rubricai.injection.patterns` in `application.yml`) compiles regexes eagerly at startup. `InjectionDetector` applies NFKC normalisation and strips `\p{Cf}` before matching; flagged answers still evaluate and force `NEEDS_REVIEW`, setting `submissions.injection_flag = true` inside the persistence transaction.
+  - **Prompt & validation:** `PromptBuilder` wraps neutralised answer text in per-request random-nonce `<<<STUDENT_ANSWER_<nonce>>>>` delimiters, marks it `UNTRUSTED DATA`, includes `"JSON"`, and forbids quoting model answer/keywords in justifications. `LlmResponseValidator` runs hard checks (no silent clamping) and soft verbatim-evidence checks; `EvaluationService` issues at most 1 repair retry, throwing a fixed-message `TransientLlmException` if hard errors persist and nulling unverified `evidence` (`-0.1` confidence penalty each) if only evidence mismatches remain.
+  - **Hybrid scoring:** `CosineSimilarity`, `KeywordMatcher`, `ConfidenceCalculator` (`0.6*self + 0.4*(1-gap)` clamped `[0,1]`, then `- 0.1*unverified`, floor 0), and `HybridScorer` (`total_ai_score = sum(ai_score)`, `SIGNAL_WEIGHTS` `0.67/0.33` from config, `CONFIDENCE_THRESHOLD` `0.65`, `GAP_THRESHOLD` `0.35`).
+  - **Orchestration & boundary:** `EvaluationService` implements `EvaluationProcessor` (replaces `PlaceholderEvaluationProcessor`, de-beaned until file removal) and is NOT `@Transactional` so embedding/LLM calls never hold a DB connection. `EvaluationPersistenceService` persists `Evaluation`, `CriterionScore`s, `injection_flag`, optional on-demand `modelEmbedding`, and `DONE` in one transaction; `EvalJobHandler` runs `processor.process` outside any transaction. `DataIntegrityViolationException` on `uk_evaluations_submission` is caught and returns normally.
+  - **Student visibility & truncation:** `EvaluationSummaryLookup` implements `SubmissionEvaluationLookup` in `submission` (zero dependency cycle), attaching `SubmissionEvaluationView` to `SubmissionResponse` while hiding all scores/criteria on `NEEDS_REVIEW` and never exposing answer-key or signal internals. Exception messages are truncated to 300 chars in `SubmissionStatusService`, `EvalJobHandler`, and `DlqPublisher`.
 
 ### ST-7 — Review queue, override and audit
 - **Intent:** the human-in-the-loop path with a full audit trail.

@@ -29,7 +29,8 @@ class PropertiesValidationTest {
             SubmissionProperties.class,
             StreamProperties.class,
             ReconcilerProperties.class,
-            WorkerProperties.class
+            WorkerProperties.class,
+            InjectionProperties.class
     })
     static class Props {
     }
@@ -63,7 +64,8 @@ class PropertiesValidationTest {
             "rubricai.worker.backoff-base-ms=2000",
             "rubricai.worker.backoff-cap-ms=60000",
             "rubricai.worker.reclaim-interval-ms=1000",
-            "rubricai.worker.orphan-idle-ms=120000"
+            "rubricai.worker.orphan-idle-ms=120000",
+            "rubricai.injection.patterns[0]=ignore previous instructions"
     };
 
     @Test
@@ -194,6 +196,13 @@ class PropertiesValidationTest {
     })
     void invalidStreamOrWorkerPropertiesFailStartup(String override) {
         runner.withPropertyValues(VALID).withPropertyValues(override)
+                .run(ctx -> assertThat(ctx).hasFailed());
+    }
+
+    @Test
+    void invalidInjectionRegexFailsStartup() {
+        runner.withPropertyValues(VALID)
+                .withPropertyValues("rubricai.injection.patterns[0]=[unclosed-regex")
                 .run(ctx -> assertThat(ctx).hasFailed());
     }
 }

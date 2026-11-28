@@ -120,24 +120,31 @@ public class EvalJobHandler {
                 return;
             }
 
-            // 3 & 4. Run processor and mark DONE in the same transaction; XACK only after commit.
+            // 3 & 4. Run processor outside any DB transaction so no Hikari connection is held across
+            // LLM or embedding network calls. EvaluationPersistenceService commits Evaluation +
+            // CriterionScores + DONE in one transaction; test stubs fall back to markDone here.
             try {
-                Boolean committedDone = tx.execute(status -> {
-                    processor.process(submissionId);
-                    boolean done = submissionStatusService.markDone(submissionId);
-                    if (!done) {
-                        status.setRollbackOnly();
-                    }
-                    return done;
-                });
-
-                if (Boolean.TRUE.equals(committedDone)) {
+                processor.process(submissionId);
+                Optional<SubmissionStatus> afterProcess = submissionStatusService.findStatus(submissionId);
+                if (afterProcess.isPresent() && afterProcess.get() == SubmissionStatus.DONE) {
                     acknowledge(recordId);
                     log.info("Completed submission {} on attempt {} (entry={})", submissionId, attemptNumber, entryId);
                 } else {
-                    Optional<SubmissionStatus> after = submissionStatusService.findStatus(submissionId);
-                    if (after.isEmpty() || isTerminal(after.get())) {
+                    Boolean committedDone = tx.execute(status -> {
+                        boolean done = submissionStatusService.markDone(submissionId);
+                        if (!done) {
+                            status.setRollbackOnly();
+                        }
+                        return done;
+                    });
+                    if (Boolean.TRUE.equals(committedDone)) {
                         acknowledge(recordId);
+                        log.info("Completed submission {} on attempt {} (entry={})", submissionId, attemptNumber, entryId);
+                    } else {
+                        Optional<SubmissionStatus> after = submissionStatusService.findStatus(submissionId);
+                        if (after.isEmpty() || isTerminal(after.get())) {
+                            acknowledge(recordId);
+                        }
                     }
                 }
             } catch (RuntimeException ex) {

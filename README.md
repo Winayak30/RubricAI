@@ -2,12 +2,12 @@
 
 Teachers define exams with per-question rubrics. Students submit descriptive answers, and the system evaluates them against the rubric. See [`spec.md`](spec.md) for the full v2 specification and [`PLAN.md`](PLAN.md) for the implementation plan.
 
-## What exists today (ST-0 scaffold, ST-1 auth, ST-2 LLM, ST-3 exam management, ST-4 submissions & publishing, ST-5 stream worker)
+## What exists today (ST-0 scaffold, ST-1 auth, ST-2 LLM, ST-3 exam management, ST-4 submissions & publishing, ST-5 stream worker, ST-6 evaluation pipeline)
 
 - Spring Boot 3.5 backend skeleton in [`backend/`](backend) (Java 21, Maven wrapper included), organised by feature package.
-- Flyway migrations V1 (users, exams, questions, criteria, pgvector) and V2 (`submissions` table with idempotency constraint and `published_at`). Hibernate runs with `ddl-auto=validate`.
+- Flyway migrations V1 (users, exams, questions, criteria, pgvector), V2 (`submissions` table with idempotency constraint and `published_at`), and V3 (`evaluations`, `criterion_scores`, `evaluation_audit`). Hibernate runs with `ddl-auto=validate`.
 - One error format (`ApiError`) for every failing request, a request trace id (`X-Trace-Id` header, in logs and in error bodies), and a `PageResponse` envelope for lists.
-- Startup-validated configuration for JWT, CORS, rate limits, streams, worker, reconciler, and scoring/LLM properties.
+- Startup-validated configuration for JWT, CORS, rate limits, streams, worker, reconciler, injection patterns, and scoring/LLM properties.
 - `GET /actuator/health` (public).
 - Authentication: `POST /api/auth/register` and `POST /api/auth/login`. Passwords are hashed with BCrypt, login returns a signed JWT (HS256) with its expiry and role. Roles are `TEACHER` and `STUDENT`.
 - Login is rate limited to 5 attempts per minute per client IP and email.
@@ -23,15 +23,18 @@ Teachers define exams with per-question rubrics. Students submit descriptive ans
   - After-commit Redis publishing: Evaluation jobs published to `eval.jobs` Redis stream post-commit; on success `published_at` is set.
   - `PendingSubmissionReconciler`: Scheduled background task recovers and publishes any unpublished pending submissions if Redis was temporarily unavailable.
   - Submission rate limiting: 10 per minute per student (429 with `Retry-After`).
-  - Student submission reads: `GET /api/submissions` (paginated, newest first) and `GET /api/submissions/{id}` (own submissions only; returns 404 for other students).
+  - Student submission reads: `GET /api/submissions` (paginated, newest first) and `GET /api/submissions/{id}` (own submissions only; returns 404 for other students). Includes student-safe evaluation summaries when `AUTO_APPROVED` or `REVIEWED`, and hides scores when `NEEDS_REVIEW`.
 - Redis Streams Worker, Retry & DLQ (ST-5):
   - `StreamInitializer` creates consumer group `eval-workers` on `eval.jobs` with `MKSTREAM` at startup.
   - `EvalStreamConsumer` (`rubricai.worker.enabled=true` by default) reads jobs via `XREADGROUP` with a bounded worker pool and graceful shutdown.
   - `EvalRetryReclaimer` reclaims stalled/orphaned pending entries via `XPENDING` + `XCLAIM` using capped exponential backoff (2s, 4s) and orphan idle time (120s).
   - Permanent errors and exhausted retries route to `eval.dlq` (`MAXLEN ~`) and mark the submission `FAILED`.
-  - Currently uses a temporary `PlaceholderEvaluationProcessor` that marks consumed submissions `DONE` without scoring (replaced by the real evaluation pipeline in ST-6).
+- Evaluation Pipeline & Hybrid Scoring (ST-6):
+  - `InjectionDetector` (configurable NFKC/regex heuristics) and `PromptBuilder` (per-request random-nonce delimiters labelling student answers as untrusted data).
+  - `LlmResponseValidator` enforces strict JSON schema, rubric criterion coverage, and 0.5-step range checks with 1 repair retry, plus soft verbatim-quote evidence verification.
+  - `HybridScorer` and `ConfidenceCalculator`: `total_ai_score` is the exact sum of criterion scores; embedding cosine similarity and keyword coverage validate it via `signal_ratio`, `gap`, and `confidence`, routing low-confidence, high-gap, or injection-flagged answers to `NEEDS_REVIEW`.
 - `docker-compose.yml` with PostgreSQL 16 + pgvector and Redis 7.
-- Integration tests with Testcontainers covering auth, exams, submissions, idempotency, concurrency, rate limits, publisher gap & reconciliation, submission guards, and the stream worker/retry/DLQ flow.
+- Unit and Testcontainers integration tests covering auth, exams, submissions, idempotency, concurrency, rate limits, publisher gap & reconciliation, submission guards, stream worker/retry/DLQ, injection defense, validation, and hybrid scoring.
 
 ## Prerequisites
 
@@ -169,12 +172,13 @@ $res2 = Invoke-RestMethod -Method Post -Uri "$base/api/submissions" -Headers $he
 # Check the Redis stream length (should be 1, because replay did not publish a duplicate)
 # docker compose exec redis redis-cli XLEN eval.jobs
 
-# Poll GET /api/submissions/{id} until the worker marks it DONE (using temporary PlaceholderEvaluationProcessor until ST-6)
+# Poll GET /api/submissions/{id} until the worker completes evaluation
 do {
     Start-Sleep -Milliseconds 300
     $polled = Invoke-RestMethod -Uri "$base/api/submissions/$($res1.id)" -Headers $student
     "Polled status: $($polled.status)"
 } while ($polled.status -in @("PENDING", "PROCESSING"))
+$polled | ConvertTo-Json -Depth 5
 
 # Verify PEL is empty (0 pending) and DLQ is empty (0)
 # docker compose exec -T redis redis-cli XPENDING eval.jobs eval-workers
@@ -200,4 +204,4 @@ All settings come from environment variables. See [`.env.example`](.env.example)
 
 ## Future Scope
 
-Everything in [`PLAN.md`](PLAN.md) beyond ST-5 is not built yet: hybrid scoring and the real LLM evaluation pipeline (the worker currently uses a temporary placeholder processor until ST-6), the review queue, analytics, observability, the React frontend, and the backend service in Docker Compose.
+Everything in [`PLAN.md`](PLAN.md) beyond ST-6 is not built yet: the teacher review queue and override audit API, exam analytics, observability (Prometheus/Grafana), the React frontend, and the backend service in Docker Compose.

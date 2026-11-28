@@ -17,7 +17,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class SubmissionStatusService {
 
-    public static final int MAX_FAILURE_REASON_LENGTH = 500;
+    public static final int MAX_FAILURE_REASON_LENGTH = 300;
 
     private final SubmissionRepository submissions;
     private final Clock clock;
@@ -37,6 +37,19 @@ public class SubmissionStatusService {
 
     public Optional<SubmissionStatus> findStatus(UUID submissionId) {
         return readOnlyTx.execute(status -> submissions.findStatusById(submissionId));
+    }
+
+    public Optional<SubmissionWorkItem> findWorkItem(UUID submissionId) {
+        return readOnlyTx.execute(status -> submissions.findWorkItemById(submissionId));
+    }
+
+    /**
+     * Marks {@code injection_flag = true} inside the caller's active transaction so it commits
+     * atomically with the evaluation and criterion rows.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void markInjectionFlagged(UUID submissionId) {
+        submissions.markInjectionFlagged(submissionId, clock.instant());
     }
 
     /**

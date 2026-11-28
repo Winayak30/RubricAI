@@ -19,6 +19,8 @@ public interface RubricCriterionRepository extends JpaRepository<RubricCriterion
 
     Page<RubricCriterion> findByQuestionId(UUID questionId, Pageable pageable);
 
+    List<RubricCriterion> findByQuestionIdOrderByPositionAscIdAsc(UUID questionId);
+
     Optional<RubricCriterion> findByIdAndQuestionId(UUID id, UUID questionId);
 
     /** Highest position among the question's criteria, or 0 when it has none. */

@@ -246,7 +246,7 @@ class StreamWorkerIntegrationTest extends AbstractAuthTest {
             assertThat(sub.getStatus()).isEqualTo(SubmissionStatus.FAILED);
             assertThat(sub.getAttempts()).isEqualTo(3);
             assertThat(sub.getFailureReason()).isNotBlank();
-            assertThat(sub.getFailureReason().length()).isLessThanOrEqualTo(500);
+            assertThat(sub.getFailureReason().length()).isLessThanOrEqualTo(300);
             assertThat(pendingCount()).isZero();
             assertThat(redis.opsForStream().size(DLQ_STREAM)).isEqualTo(1L);
         });
@@ -260,7 +260,7 @@ class StreamWorkerIntegrationTest extends AbstractAuthTest {
         assertThat(fields.get("submissionId")).isEqualTo(submissionId.toString());
         assertThat(fields.get("attempts")).isEqualTo("3");
         assertThat(fields.get("lastError").toString()).contains("TransientLlmException");
-        assertThat(fields.get("lastError").toString().length()).isLessThanOrEqualTo(500);
+        assertThat(fields.get("lastError").toString().length()).isLessThanOrEqualTo(300);
         assertThat(fields.get("failedAt").toString()).isNotBlank();
         assertThat(fields.get("originalEntryId").toString()).isNotBlank();
     }

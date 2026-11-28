@@ -5,9 +5,18 @@ import java.time.Instant;
 import java.util.UUID;
 
 /** What the owning teacher sees. */
-public record ExamResponse(UUID id, String title, Instant createdAt, Instant updatedAt) implements ExamView {
+public record ExamResponse(
+        UUID id,
+        String title,
+        long submissionCount,
+        Instant createdAt,
+        Instant updatedAt) implements ExamView {
 
     public static ExamResponse from(Exam exam) {
-        return new ExamResponse(exam.getId(), exam.getTitle(), exam.getCreatedAt(), exam.getUpdatedAt());
+        return from(exam, 0L);
+    }
+
+    public static ExamResponse from(Exam exam, long submissionCount) {
+        return new ExamResponse(exam.getId(), exam.getTitle(), submissionCount, exam.getCreatedAt(), exam.getUpdatedAt());
     }
 }

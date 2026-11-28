@@ -12,6 +12,7 @@ import java.util.UUID;
 public record SubmissionResponse(
         UUID id,
         UUID questionId,
+        String answerText,
         SubmissionStatus status,
         Instant createdAt,
         Instant updatedAt,
@@ -25,6 +26,7 @@ public record SubmissionResponse(
         return new SubmissionResponse(
                 submission.getId(),
                 submission.getQuestionId(),
+                submission.getAnswerText(),
                 submission.getStatus(),
                 submission.getCreatedAt(),
                 submission.getUpdatedAt(),

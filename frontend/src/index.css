@@ -1,0 +1,76 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    background-color: #f6f1e7;
+    color: #1b1a17;
+    font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  }
+
+  /* CSS-only subtle archival paper grain (no image files) */
+  body {
+    background-image:
+      radial-gradient(rgba(27, 26, 23, 0.03) 1px, transparent 0),
+      linear-gradient(180deg, rgba(255, 255, 255, 0.25), rgba(237, 229, 213, 0.2));
+    background-size: 24px 24px, 100% 100%;
+  }
+
+  *:focus-visible {
+    outline: 2px solid #b3261e;
+    outline-offset: 2px;
+  }
+}
+
+.hairline {
+  border-color: rgba(27, 26, 23, 0.15);
+}
+
+.ruled-paper {
+  background-color: #faf6ee;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent,
+    transparent 31px,
+    rgba(27, 26, 23, 0.1) 31px,
+    rgba(27, 26, 23, 0.1) 32px
+  );
+  line-height: 32px;
+}
+
+.answer-prose {
+  font-family: 'Newsreader', Georgia, serif;
+  line-height: 1.7;
+}
+
+@keyframes highlighter-swipe {
+  from {
+    background-size: 0% 100%;
+  }
+  to {
+    background-size: 100% 100%;
+  }
+}
+
+.evidence-mark {
+  background-color: transparent;
+  background-image: linear-gradient(
+    90deg,
+    rgba(183, 121, 31, 0.24),
+    rgba(183, 121, 31, 0.24)
+  );
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  border-bottom: 1.5px solid rgba(183, 121, 31, 0.7);
+  padding: 0 2px;
+  border-radius: 2px;
+  animation: highlighter-swipe 420ms ease-out 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .evidence-mark {
+    animation: none;
+  }
+}

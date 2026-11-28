@@ -371,7 +371,7 @@ class SubmissionApiTest extends AbstractAuthTest {
                 .andExpect(jsonPath("$.updatedAt").isNotEmpty())
                 .andExpect(jsonPath("$.idempotencyKey").doesNotExist())
                 .andExpect(jsonPath("$.failureReason").doesNotExist())
-                .andExpect(jsonPath("$.answerText").doesNotExist());
+                .andExpect(jsonPath("$.answerText").value("Student A answer"));
 
         // Student B reads student A submission -> 404 (does not leak existence)
         mockMvc.perform(get("/api/submissions/" + submissionId)
@@ -409,7 +409,7 @@ class SubmissionApiTest extends AbstractAuthTest {
         // Check internal fields are not exposed
         assertThat(content.get(0).has("idempotencyKey")).isFalse();
         assertThat(content.get(0).has("failureReason")).isFalse();
-        assertThat(content.get(0).has("answerText")).isFalse();
+        assertThat(content.get(0).get("answerText").asText()).isEqualTo("Ans 3");
     }
 
     @Test

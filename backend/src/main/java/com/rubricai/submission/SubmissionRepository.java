@@ -1,6 +1,7 @@
 package com.rubricai.submission;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -13,6 +14,11 @@ import org.springframework.data.repository.query.Param;
 
 public interface SubmissionRepository extends JpaRepository<Submission, UUID> {
 
+    interface ExamSubmissionCount {
+        UUID getExamId();
+        long getTotal();
+    }
+
     Optional<Submission> findByStudentIdAndIdempotencyKey(UUID studentId, String idempotencyKey);
 
     Page<Submission> findByStudentId(UUID studentId, Pageable pageable);
@@ -21,6 +27,11 @@ public interface SubmissionRepository extends JpaRepository<Submission, UUID> {
 
     @Query(value = "SELECT EXISTS (SELECT 1 FROM submissions s JOIN questions q ON s.question_id = q.id WHERE q.exam_id = :examId)", nativeQuery = true)
     boolean existsForExam(@Param("examId") UUID examId);
+
+    @Query(value = "SELECT q.exam_id AS examId, COUNT(s.id) AS total "
+            + "FROM submissions s JOIN questions q ON s.question_id = q.id "
+            + "WHERE q.exam_id IN (:examIds) GROUP BY q.exam_id", nativeQuery = true)
+    List<ExamSubmissionCount> countByExamIds(@Param("examIds") Collection<UUID> examIds);
 
     @Query("SELECT s FROM Submission s WHERE s.status = com.rubricai.submission.SubmissionStatus.PENDING AND s.publishedAt IS NULL AND s.createdAt <= :cutoff ORDER BY s.createdAt ASC")
     List<Submission> findPendingUnpublished(@Param("cutoff") Instant cutoff);

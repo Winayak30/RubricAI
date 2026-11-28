@@ -27,6 +27,8 @@ public record SubmissionEvaluationView(
 
     public record CriterionSummary(
             UUID criterionId,
+            String description,
+            BigDecimal maxMarks,
             BigDecimal finalScore,
             String justification,
             String evidence) {

@@ -37,25 +37,25 @@ Generated from the active Spring controllers (`AuthController`, `ExamController`
 ### `GET /api/exams`
 - **Role:** `TEACHER` (own exams) or `STUDENT` (all exams)
 - **Response (`200 OK`):** `PageResponse` of:
-  - Teacher: `{id: uuid, title: string, createdAt: instant, updatedAt: instant}`
+  - Teacher: `{id: uuid, title: string, submissionCount: number, createdAt: instant, updatedAt: instant}`
   - Student: `{id: uuid, title: string}`
 - **Errors:** `401`, `403`
 
 ### `POST /api/exams`
 - **Role:** `TEACHER`
 - **Request:** `{title: string (not blank, max 200)}`
-- **Response (`201 Created`, `Location: /api/exams/{id}`):** `{id, title, createdAt, updatedAt}`
+- **Response (`201 Created`, `Location: /api/exams/{id}`):** `{id, title, submissionCount, createdAt, updatedAt}`
 - **Errors:** `400`, `401`, `403`
 
 ### `GET /api/exams/{id}`
 - **Role:** `TEACHER` (owner only) or `STUDENT`
-- **Response (`200 OK`):** Teacher `{id, title, createdAt, updatedAt}` | Student `{id, title}`
+- **Response (`200 OK`):** Teacher `{id, title, submissionCount, createdAt, updatedAt}` | Student `{id, title}`
 - **Errors:** `401`, `403`, `404`
 
 ### `PUT /api/exams/{id}`
 - **Role:** `TEACHER` (owner only)
 - **Request:** `{title: string (not blank, max 200)}`
-- **Response (`200 OK`):** `{id, title, createdAt, updatedAt}`
+- **Response (`200 OK`):** `{id, title, submissionCount, createdAt, updatedAt}`
 - **Errors:** `400`, `401`, `403`, `404`
 
 ### `DELETE /api/exams/{id}`
@@ -135,7 +135,7 @@ Generated from the active Spring controllers (`AuthController`, `ExamController`
 
 ### `GET /api/submissions`
 - **Role:** `STUDENT` (own submissions, newest first)
-- **Response (`200 OK`):** `PageResponse` of `{id, questionId, status, createdAt, updatedAt, evaluation}` (`evaluation` is `null` if not yet evaluated; `{status: "NEEDS_REVIEW", totalFinalScore: null, maxMarks: null, criteria: null}` while pending teacher review; `{status: "AUTO_APPROVED"|"REVIEWED", totalFinalScore, maxMarks, criteria: [{criterionId, finalScore, justification, evidence}]}` once approved/reviewed)
+- **Response (`200 OK`):** `PageResponse` of `{id, questionId, answerText, status, createdAt, updatedAt, evaluation}` (`evaluation` is `null` if not yet evaluated; `{status: "NEEDS_REVIEW", totalFinalScore: null, maxMarks: null, criteria: null}` while pending teacher review; `{status: "AUTO_APPROVED"|"REVIEWED", totalFinalScore, maxMarks, criteria: [{criterionId, description, maxMarks, finalScore, justification, evidence}]}` once approved/reviewed)
 - **Errors:** `401`, `403`
 
 ### `GET /api/submissions/{id}`

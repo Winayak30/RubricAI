@@ -1,5 +1,7 @@
 package com.rubricai.exam;
 
+import java.util.Collection;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -13,4 +15,8 @@ public interface QuestionSubmissionGuard {
     boolean hasSubmissions(UUID questionId);
 
     boolean hasSubmissionsForExam(UUID examId);
+
+    default Map<UUID, Long> countSubmissionsByExam(Collection<UUID> examIds) {
+        return Map.of();
+    }
 }

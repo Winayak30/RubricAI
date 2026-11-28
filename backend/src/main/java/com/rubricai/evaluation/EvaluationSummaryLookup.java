@@ -59,20 +59,29 @@ public class EvaluationSummaryLookup implements SubmissionEvaluationLookup {
                     ? null
                     : questions.findById(questionId).map(Question::getMaxMarks).orElse(null);
 
-            Map<UUID, Integer> positionByCriterion = questionId == null
+            Map<UUID, RubricCriterion> rubricById = questionId == null
                     ? Map.of()
                     : criteriaRepo.findByQuestionIdOrderByPositionAscIdAsc(questionId).stream()
-                            .collect(Collectors.toMap(RubricCriterion::getId, RubricCriterion::getPosition, (a, b) -> a));
+                            .collect(Collectors.toMap(RubricCriterion::getId, c -> c, (a, b) -> a));
 
             List<CriterionSummary> items = criterionScores.findByEvaluationId(eval.getId()).stream()
                     .sorted((a, b) -> Integer.compare(
-                            positionByCriterion.getOrDefault(a.getCriterionId(), Integer.MAX_VALUE),
-                            positionByCriterion.getOrDefault(b.getCriterionId(), Integer.MAX_VALUE)))
-                    .map(cs -> new CriterionSummary(
-                            cs.getCriterionId(),
-                            cs.getFinalScore(),
-                            cs.getJustification(),
-                            cs.getEvidence()))
+                            rubricById.containsKey(a.getCriterionId())
+                                    ? rubricById.get(a.getCriterionId()).getPosition()
+                                    : Integer.MAX_VALUE,
+                            rubricById.containsKey(b.getCriterionId())
+                                    ? rubricById.get(b.getCriterionId()).getPosition()
+                                    : Integer.MAX_VALUE))
+                    .map(cs -> {
+                        RubricCriterion rc = rubricById.get(cs.getCriterionId());
+                        return new CriterionSummary(
+                                cs.getCriterionId(),
+                                rc != null ? rc.getDescription() : null,
+                                rc != null ? rc.getMaxMarks() : null,
+                                cs.getFinalScore(),
+                                cs.getJustification(),
+                                cs.getEvidence());
+                    })
                     .toList();
 
             return new SubmissionEvaluationView(
@@ -115,6 +124,15 @@ public class EvaluationSummaryLookup implements SubmissionEvaluationLookup {
                 : questions.findAllById(questionIdBySubId.values()).stream()
                         .collect(Collectors.toMap(Question::getId, Question::getMaxMarks));
 
+        Map<UUID, RubricCriterion> rubricById = questionIdBySubId.isEmpty()
+                ? Map.of()
+                : criteriaRepo.findAllById(scoresByEval.values().stream()
+                        .flatMap(List::stream)
+                        .map(CriterionScore::getCriterionId)
+                        .collect(Collectors.toSet()))
+                        .stream()
+                        .collect(Collectors.toMap(RubricCriterion::getId, c -> c));
+
         for (Evaluation eval : evalList) {
             if (eval.getStatus() == EvaluationStatus.NEEDS_REVIEW) {
                 result.put(eval.getSubmissionId(), SubmissionEvaluationView.pendingReview());
@@ -123,11 +141,23 @@ public class EvaluationSummaryLookup implements SubmissionEvaluationLookup {
             UUID questionId = questionIdBySubId.get(eval.getSubmissionId());
             BigDecimal maxMarks = questionId == null ? null : maxMarksByQuestionId.get(questionId);
             List<CriterionSummary> items = scoresByEval.getOrDefault(eval.getId(), List.of()).stream()
-                    .map(cs -> new CriterionSummary(
-                            cs.getCriterionId(),
-                            cs.getFinalScore(),
-                            cs.getJustification(),
-                            cs.getEvidence()))
+                    .sorted((a, b) -> Integer.compare(
+                            rubricById.containsKey(a.getCriterionId())
+                                    ? rubricById.get(a.getCriterionId()).getPosition()
+                                    : Integer.MAX_VALUE,
+                            rubricById.containsKey(b.getCriterionId())
+                                    ? rubricById.get(b.getCriterionId()).getPosition()
+                                    : Integer.MAX_VALUE))
+                    .map(cs -> {
+                        RubricCriterion rc = rubricById.get(cs.getCriterionId());
+                        return new CriterionSummary(
+                                cs.getCriterionId(),
+                                rc != null ? rc.getDescription() : null,
+                                rc != null ? rc.getMaxMarks() : null,
+                                cs.getFinalScore(),
+                                cs.getJustification(),
+                                cs.getEvidence());
+                    })
                     .toList();
             result.put(eval.getSubmissionId(), new SubmissionEvaluationView(
                     eval.getStatus().name(),

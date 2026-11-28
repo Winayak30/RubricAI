@@ -13,6 +13,8 @@ import com.rubricai.exam.exam.dto.ExamRequest;
 import com.rubricai.exam.exam.dto.ExamResponse;
 import com.rubricai.exam.exam.dto.ExamView;
 import java.time.Clock;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -42,7 +44,10 @@ public class ExamService {
     public PageResponse<ExamView> list(AuthenticatedUser caller, Pageable requested) {
         Pageable pageable = PageRequests.of(requested, NEWEST_FIRST);
         if (caller.role() == Role.TEACHER) {
-            return PageResponse.from(exams.findByTeacherId(caller.id(), pageable), ExamResponse::from);
+            Page<Exam> page = exams.findByTeacherId(caller.id(), pageable);
+            List<UUID> examIds = page.map(Exam::getId).getContent();
+            Map<UUID, Long> counts = guard.countSubmissionsByExam(examIds);
+            return PageResponse.from(page, e -> ExamResponse.from(e, counts.getOrDefault(e.getId(), 0L)));
         }
         Page<Exam> all = exams.findAll(pageable);
         return PageResponse.from(all, ExamPublicResponse::from);
@@ -51,7 +56,9 @@ public class ExamService {
     @Transactional(readOnly = true)
     public ExamView get(UUID id, AuthenticatedUser caller) {
         if (caller.role() == Role.TEACHER) {
-            return ExamResponse.from(access.requireOwnedExam(id, caller));
+            Exam exam = access.requireOwnedExam(id, caller);
+            long count = guard.countSubmissionsByExam(List.of(id)).getOrDefault(id, 0L);
+            return ExamResponse.from(exam, count);
         }
         return ExamPublicResponse.from(exams.findById(id).orElseThrow(() -> Ownership.notFound("Exam")));
     }
